@@ -1,0 +1,34 @@
+name: Build Reproducibility & Security Verify
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.24.0'
+          cache: 'npm'
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Rebuild bundles from unminified source
+        run: npm run build
+
+      - name: Verify byte-for-byte reproducible build artifacts
+        run: git diff --exit-code ui/app.html scripts/server.cjs
+
+      - name: Run automated security & core verification suite
+        env:
+          REQUIRE_OFFICIAL_RELEASE_SIG: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
+        run: npm test

@@ -1,0 +1,16 @@
+# 跨平台换行符规范保护：确保 macOS / Linux 脚本永远保持 LF，Windows 脚本保持 CRLF
+* text=auto
+*.command text eol=lf
+*.sh text eol=lf
+*.cjs text eol=lf
+*.js text eol=lf
+*.gs text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.md text eol=lf
+*.svg text eol=lf
+*.html text eol=lf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary

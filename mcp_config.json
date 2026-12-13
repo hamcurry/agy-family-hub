@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "tracker": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/server.cjs",
+        "--data-dir=${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

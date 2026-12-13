@@ -1,0 +1,18 @@
+{
+  "format": "agy-official-release-v5.1",
+  "version": "5.2.0",
+  "signedAt": "2026-12-13T07:10:16.176Z",
+  "filesSha256": {
+    "plugin.json": "acad142f1ce0dc6c6087cc5f66237f65fbb6d1eebd4e679ef4119a5c9667718d",
+    "README.md": "1e0a8e17377adba2e774eb40b6458096a8fee122c86561ccf0af30b7df456f86",
+    "assets/logo.svg": "0bacb8ac4e832000606b57a21cae2bc742ed7e63d8dae9e65a6580af38e688f7",
+    "lib/core.cjs": "acd9a1bde2e601bf32cd757f508f0e63382e4c927281c14fca6034bbe78ceadf",
+    "scripts/hook.cjs": "8667baf7614e53ec2562e3d9a370ab54b914fe293ee3db827ba30b8ac1da6b7e",
+    "scripts/server.cjs": "816f01ff1d18185558ff1ba0a6c8c70448b8e73de802c4a01d0d0ff26a966f28",
+    "ui/app.html": "b3406e8839be64077b341ac8bd59bd9e2b3e7f5808a5707e866cb3d0f30bc06e",
+    "skills/family/SKILL.md": "2f19e6b0957c27dc121e733558565ab5364c7ad623df3676d6dd79a0c2e205f9",
+    "skills/family-usage/SKILL.md": "f08b3fa29ba1e727010486cce26389f371005af1ad0b245111dbe1dbb277061a",
+    "cloud/google-apps-script.gs": "18010cd1c7bf885bacdea619cef501e504ceed8fa00547854973c481758f0247"
+  },
+  "signatureBase64": "xLbNaS16TLbYKa9vihUMoumvbGUFnBGl2snY/p+cRWk2Pn++7MlBpdRrNN7wHBWxr6qXAbdgl9InJDEJZfFBAQ=="
+}

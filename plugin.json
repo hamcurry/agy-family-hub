@@ -1,0 +1,14 @@
+{
+  "name": "family-usage",
+  "displayName": "AGY 家庭用量面板",
+  "version": "5.2.0",
+  "description": "AGY 家庭用量面板 (agy-family-hub)：毫秒级查看家庭组 Gemini 与 Claude/第三方 双共享额度池（5h与每周），支持管理员与成员通用安装包、一次性 AGYCAR 配对码、官方发布签名校验热更、Telegram 机器人简报、同机切非家庭号自动免计、/family 零Token查询、7天趋势、个人专属限额与配额保护。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "/family",
+    "打开 AGY 家庭用量面板",
+    "/family 7d"
+  ],
+  "upstreamRepo": "hamcurry/agy-family-hub",
+  "upstreamBranch": "main"
+}

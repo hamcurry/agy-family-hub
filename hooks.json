@@ -1,0 +1,44 @@
+{
+  "family-usage-tracker": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./scripts/hook.cjs",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./scripts/hook.cjs",
+        "timeout": 20
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "swarm|invoke_subagent|run_workflow",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/hook.cjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "node ./scripts/hook.cjs",
+        "timeout": 6
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./scripts/hook.cjs",
+        "timeout": 8
+      }
+    ]
+  }
+}
