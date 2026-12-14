@@ -71,6 +71,17 @@ Download the package from [Releases](https://github.com/hamcurry/agy-family-hub/
 > [!TIP]
 > If macOS says the developer can't be verified, right-click the launcher and choose "Open". On macOS 15+, go to "System Settings → Privacy & Security" and click "Open Anyway".
 
+<details>
+<summary>📸 Visual guide: running the setup script &amp; finding the plugin in Antigravity App</summary>
+<br/>
+<p align="center">
+  <img src="docs/screenshots/08-local-script-install.png" width="820" alt="Local script installation guide" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/09-agy-app-plugin-location.png" width="820" alt="Where to open the plugin in Antigravity App" />
+</p>
+</details>
+
 ### 2️⃣ Admin: create the family group
 
 1. Open "AGY 家庭用量面板" (AGY Family Usage Panel) in the sidebar, click "🛠️ 创建家庭组" (Create family group) → "📋 复制云端脚本" (Copy cloud script).
@@ -80,6 +91,14 @@ Download the package from [Releases](https://github.com/hamcurry/agy-family-hub/
 5. In "👥 成员" (Members), add your family and click "📋 复制配对码" (Copy pairing code) to send each person their code.
 
 Detailed guide with Telegram setup (Chinese): [docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md).
+
+<details>
+<summary>📸 Visual guide: deploying the Google Apps Script in 5 minutes</summary>
+<br/>
+<p align="center">
+  <img src="docs/screenshots/10-gas-cloud-script-guide.png" width="820" alt="Google Apps Script deployment guide" />
+</p>
+</details>
 
 ### 3️⃣ Members: one pairing code, done
 

@@ -2,9 +2,21 @@
 
 整个过程只用到你自己的 Google 账号和免费的 Google Apps Script，不需要服务器或域名，大约 5 分钟。
 
-开始前请先按 [README](../README.md#-三步上手) 装好插件，并在 Antigravity 侧边栏打开「AGY 家庭用量面板」。
+开始前请先按 [README](../README.md#-三步上手) 装好插件，并在 Antigravity 侧边栏打开「AGY 家庭用量面板」：
+
+<p align="center">
+  <img src="screenshots/08-local-script-install.png" width="860" alt="第一步：本地脚本一键安装引导" />
+</p>
+
+<p align="center">
+  <img src="screenshots/09-agy-app-plugin-location.png" width="860" alt="第二步：在 Antigravity App 首页找到并打开插件面板" />
+</p>
 
 ## 一、部署云端脚本
+
+<p align="center">
+  <img src="screenshots/10-gas-cloud-script-guide.png" width="860" alt="家庭组管理员：Google Apps Script 云端脚本 5 分钟部署图解" />
+</p>
 
 1. 在面板点「🛠️ 创建家庭组并配置 Google Drive →」，再点「📋 复制云端脚本」。
 2. 打开 [script.google.com](https://script.google.com/)，用你的 Google 账号登录：
