@@ -735,21 +735,7 @@ function handleRequest(req) {
           cachedDevAuthOk = true;
         }
       }
-      var effLegacyDisabled =
-        fastSecProps.legacyKeyDisabled !== null ? fastSecProps.legacyKeyDisabled : Boolean(cachedDb.legacyKeyDisabled);
-      var cachedLegacyOk = Boolean(
-        !cachedIsAdmin &&
-        !inDevTok &&
-        !effLegacyDisabled &&
-        cachedDb.familyKey &&
-        inKey &&
-        cachedDb.familyKey === inKey &&
-        !(
-          inDevSlug &&
-          ((cachedDb.revokedDevices && cachedDb.revokedDevices[inDevSlug]) || fastSecProps.revokedDevices[inDevSlug])
-        )
-      );
-      if (cachedIsAdmin || cachedDevAuthOk || cachedLegacyOk) {
+      if (cachedIsAdmin || cachedDevAuthOk) {
         return buildResponseJson(cachedDb, req, cachedIsAdmin, null);
       }
     }
@@ -907,7 +893,7 @@ function handleRequest(req) {
       dirty = true;
     }
 
-    // 2) 非管理员分级鉴权：一次性配对码兑换 -> 独立设备凭证 (SHA-256) -> 兼容期旧版共享密钥
+    // 2) 非管理员强制鉴权：仅允许一次性邀请配对码兑换或每设备独立凭证 (SHA-256)，零共享密钥兼容后门
     if (!isAdmin) {
       if (incomingInviteToken || action === 'pair_invite') {
         var invSeat = findRosterByInviteToken(db.roster, incomingInviteToken);
@@ -918,11 +904,20 @@ function handleRequest(req) {
             error: '该一次性配对码已被使用或已重置失效，请联系家庭组管理员在「👥 成员」重新复制最新配对码'
           });
         }
+        var prevPairedEm = String(req.previousPairedEmail || '').trim().toLowerCase();
+        var freshCandSlug = String(req.freshCandidateDeviceSlug || '').trim();
+        if (
+          freshCandSlug &&
+          /^[A-Za-z0-9._-]{4,80}$/.test(freshCandSlug) &&
+          (!prevPairedEm || prevPairedEm !== invSeat.email)
+        ) {
+          callerDevSlug = freshCandSlug;
+        }
         if (!callerDevSlug) {
           callerDevSlug = 'dev-paired-' + generateRandomHexServer(4);
-          req.deviceInfo = req.deviceInfo || {};
-          req.deviceInfo.deviceSlug = callerDevSlug;
         }
+        req.deviceInfo = req.deviceInfo || {};
+        req.deviceInfo.deviceSlug = callerDevSlug;
         if (db.revokedDevices && db.revokedDevices[callerDevSlug]) {
           delete db.revokedDevices[callerDevSlug];
         }
@@ -948,7 +943,8 @@ function handleRequest(req) {
         enrolledMemberInfo = {
           email: invSeat.email,
           displayName: invSeat.displayName || invSeat.email,
-          enrollCode: invSeat.enrollCode
+          enrollCode: invSeat.enrollCode,
+          assignedDeviceSlug: callerDevSlug
         };
         dirty = true;
       } else if (incomingDeviceToken) {
@@ -996,24 +992,11 @@ function handleRequest(req) {
         req.emailConfirmed = true;
         if (credSeat.enrollCode) req.enrollCode = credSeat.enrollCode;
       } else {
-        if (db.legacyKeyDisabled) {
-          return jsonOut({
-            ok: false,
-            code: 'LEGACY_KEY_DISABLED',
-            error: '管理员已关闭旧版共享密钥通道，请联系家庭组管理员获取最新一次性 AGYCAR-... 配对码'
-          });
-        }
-        if (!db.familyKey || db.familyKey !== incomingKey) {
-          return jsonOut({ ok: false, code: 'AUTH_FAILED', error: '家庭组访问凭证不匹配或已失效' });
-        }
-        if (callerDevSlug && db.revokedDevices && db.revokedDevices[callerDevSlug]) {
-          return jsonOut({
-            ok: false,
-            code: 'DEVICE_REVOKED',
-            isDeviceRevoked: true,
-            error: '该电脑设备已被家庭组管理员吊销'
-          });
-        }
+        return jsonOut({
+          ok: false,
+          code: 'AUTH_FAILED',
+          error: '缺少独立设备访问凭证，请联系家庭组管理员获取一次性 AGYCAR-... 配对码'
+        });
       }
     }
 
@@ -1112,6 +1095,16 @@ function handleRequest(req) {
       if (otaPkg.otaPublicKeyPem) {
         db.otaPublicKeyPem = String(otaPkg.otaPublicKeyPem);
       }
+      db.officialCodeHashes = Array.isArray(db.officialCodeHashes) ? db.officialCodeHashes : [];
+      if (db.latestOta && db.latestOta.codeHash && db.officialCodeHashes.indexOf(String(db.latestOta.codeHash)) < 0) {
+        db.officialCodeHashes.push(String(db.latestOta.codeHash));
+      }
+      if (otaPkg.codeHash && db.officialCodeHashes.indexOf(String(otaPkg.codeHash)) < 0) {
+        db.officialCodeHashes.push(String(otaPkg.codeHash));
+      }
+      if (db.officialCodeHashes.length > 30) {
+        db.officialCodeHashes = db.officialCodeHashes.slice(-30);
+      }
       db.latestOta = {
         version: String(otaPkg.version),
         sha256: String(otaPkg.sha256 || ''),
@@ -1154,12 +1147,6 @@ function handleRequest(req) {
           };
         }
       }
-    }
-
-    if (action === 'set_legacy_key_disabled') {
-      if (!isAdmin) return jsonOut({ ok: false, error: '仅管理员可修改旧版共享密钥兼容开关' });
-      db.legacyKeyDisabled = Boolean(req.disabled);
-      dirty = true;
     }
 
     if (action === 'roster_upsert') {
@@ -1428,27 +1415,6 @@ function handleRequest(req) {
             dirty = true;
           }
         }
-        // 无感平滑迁移：老版本成员首次通过旧版共享密钥心跳时，自动签发独立设备凭证 (SHA-256 存档)
-        if (
-          !isAdmin &&
-          !authenticatedDeviceCred &&
-          !issuedDeviceToken &&
-          rosterEntry &&
-          rosterEntry.active !== false &&
-          callerDevSlug &&
-          compareSemver(req.clientVersion || '0.0.0', '4.9.0') >= 0
-        ) {
-          var migIssued = issuePerDeviceCredential(
-            db,
-            memberId,
-            callerDevSlug,
-            req.deviceInfo && req.deviceInfo.hostname ? req.deviceInfo.hostname : 'PC',
-            true
-          );
-          issuedDeviceToken = migIssued.plainToken;
-          authenticatedDeviceCred = migIssued.cred;
-          dirty = true;
-        }
         if (memberEmail && member.memberEmail !== memberEmail) {
           member.memberName = memberEmail;
           member.memberEmail = memberEmail;
@@ -1475,11 +1441,24 @@ function handleRequest(req) {
               : 'unverified';
           var repCodeHash = String(req.deviceInfo.codeHash || prevDev.codeHash || '');
           var repVer = String(req.clientVersion || prevDev.clientVersion || '');
+          if (isAdmin && repCodeHash) {
+            db.officialCodeHashes = Array.isArray(db.officialCodeHashes) ? db.officialCodeHashes : [];
+            if (db.officialCodeHashes.indexOf(repCodeHash) < 0) {
+              db.officialCodeHashes.push(repCodeHash);
+              if (db.officialCodeHashes.length > 30) db.officialCodeHashes = db.officialCodeHashes.slice(-30);
+            }
+          }
+          var isKnownHistoricalOfficialHash = Boolean(
+            repCodeHash &&
+            Array.isArray(db.officialCodeHashes) &&
+            db.officialCodeHashes.indexOf(repCodeHash) >= 0
+          );
           var isHashMismatchOnLatest = Boolean(
             !isAdmin &&
             db.latestOta &&
             db.latestOta.codeHash &&
             repCodeHash &&
+            !isKnownHistoricalOfficialHash &&
             repVer === String(db.latestOta.version || '') &&
             repCodeHash !== String(db.latestOta.codeHash)
           );
@@ -2049,7 +2028,7 @@ function mergePolicy(base, patch) {
     if (patch.webhookTelegramChatId !== undefined) res.webhookTelegramChatId = String(patch.webhookTelegramChatId || '').trim();
     if (patch.notifyOnQuotaReset !== undefined) res.notifyOnQuotaReset = Boolean(patch.notifyOnQuotaReset);
     if (patch.autoBriefingEnabled !== undefined) res.autoBriefingEnabled = Boolean(patch.autoBriefingEnabled);
-    if (patch.autoBriefingIntervalMinutes !== undefined) res.autoBriefingIntervalMinutes = Math.floor(clampNum(patch.autoBriefingIntervalMinutes, 5, 10080, 180));
+    if (patch.autoBriefingIntervalMinutes !== undefined) res.autoBriefingIntervalMinutes = Math.floor(clampNum(patch.autoBriefingIntervalMinutes, 15, 10080, 180));
 
     if (patch.maxGemini5hPoolPct !== undefined) res.maxGemini5hPoolPct = clampNum(patch.maxGemini5hPoolPct, 0, 100, 25);
     if (patch.maxGeminiWeeklyPoolPct !== undefined) res.maxGeminiWeeklyPoolPct = clampNum(patch.maxGeminiWeeklyPoolPct, 0, 100, 25);
@@ -2209,6 +2188,7 @@ function loadDb(inLock) {
       source: 'rolling',
       officialQuota: null
     },
+    officialCodeHashes: [],
     members: {}
   };
 
@@ -2335,13 +2315,7 @@ function loadDb(inLock) {
         familyKey: parsed.familyKey || '',
         adminKey: parsed.adminKey || '',
         adminEmail: parsed.adminEmail || secMeta.boundAdminEmail || '',
-        // 已存在的 v4.x 旧库若未设置该字段则保持 false 以便成员平滑自动换发独立凭证；PropertiesService 若已锁定关闭则强制生效
-        legacyKeyDisabled:
-          secMeta.legacyKeyDisabled !== null
-            ? secMeta.legacyKeyDisabled
-            : parsed.legacyKeyDisabled !== undefined
-              ? Boolean(parsed.legacyKeyDisabled)
-              : false,
+        legacyKeyDisabled: true,
         deviceCredentials: mergedCreds,
         revokedTokenHashes: mergedRevTokList.slice(-(REVOKED_TOK_SHARD_COUNT * REVOKED_TOK_PER_SHARD)),
         lastDriveSaveMs: Number(parsed.lastDriveSaveMs || 0),
@@ -2359,6 +2333,7 @@ function loadDb(inLock) {
         anchors: Object.assign({}, defaultDb.anchors, parsed.anchors || {}),
         otaPublicKeyPem: parsed.otaPublicKeyPem || '',
         latestOta: parsed.latestOta || null,
+        officialCodeHashes: Array.isArray(parsed.officialCodeHashes) ? parsed.officialCodeHashes.slice(-30) : [],
         members: recoveredMembers
       }
     };

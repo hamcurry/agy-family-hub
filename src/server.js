@@ -100,7 +100,7 @@ function triggerBackgroundSync(forceNow = false) {
 
   const baseCollectMs = Math.max(1, Number(cfg.policy.collectionIntervalMinutes || 5)) * 60 * 1000;
   const briefMs = cfg.policy.autoBriefingEnabled
-    ? Math.max(5, Number(cfg.policy.autoBriefingIntervalMinutes || 180)) * 60 * 1000
+    ? Math.max(15, Number(cfg.policy.autoBriefingIntervalMinutes || 180)) * 60 * 1000
     : baseCollectMs;
   const intervalMs = Math.min(baseCollectMs, briefMs);
   if (!forceNow && Date.now() - lastBgTickMs < intervalMs) {
@@ -1138,29 +1138,6 @@ registerAppTool(
     return {
       content: [{ type: 'text', text: msg }],
       structuredContent: { state, isError: Boolean(syncError), message: syncError ? `${msg} (${syncError})` : msg }
-    };
-  }
-);
-
-registerAppTool(
-  server,
-  'app_export_bundle',
-  {
-    title: '导出家人安装包',
-    inputSchema: { outputDir: z.string().optional() },
-    _meta: { ui: { visibility: ['app'] } }
-  },
-  async (args = {}) => {
-    const cfg = core.loadConfig(DATA_DIR);
-    const bundleInfo = core.exportFamilyBundle(cfg, args.outputDir);
-    const state = core.getFastDashboardState(DATA_DIR, {});
-    return {
-      content: [{ type: 'text', text: bundleInfo.zipPath || bundleInfo.outRoot }],
-      structuredContent: {
-        state,
-        bundleInfo,
-        message: `🎉 家人一键安装包 (v${core.CLIENT_VERSION}) 已导出（已内置 OTA 无感热更新底座）！`
-      }
     };
   }
 );

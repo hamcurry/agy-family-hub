@@ -12,6 +12,7 @@ async function buildAll() {
     entryPoints: [path.join(SRC_DIR, 'app.js')],
     bundle: true,
     minify: true,
+    legalComments: 'eof',
     format: 'iife',
     platform: 'browser',
     target: ['es2020'],
@@ -24,7 +25,7 @@ async function buildAll() {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AGY 家庭用量面板 v5.2.0</title>
+  <title>AGY 家庭用量面板 v5.2.2</title>
   <style>
     :root {
       --bg-0: var(--color-background-primary, #0d1017);
@@ -253,6 +254,8 @@ async function buildAll() {
     .btn-xs { padding: 3px 8px; font-size: 11.5px; border-radius: 6px; }
     .btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
     .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn-danger { background: var(--red); color: #fff; border-color: var(--red); font-weight: 600; }
+    .btn-danger:hover:not(:disabled) { background: #dc2626; border-color: #dc2626; }
     .btn-accent {
       background: rgba(16, 185, 129, 0.14);
       color: var(--green);
@@ -986,6 +989,10 @@ async function buildAll() {
     entryPoints: [path.join(SRC_DIR, 'server.js')],
     bundle: true,
     minify: true,
+    legalComments: 'eof',
+    banner: {
+      js: '/*! agy-family-hub (MIT License) | Bundled third-party dependencies (MIT & Apache-2.0): see THIRD_PARTY_NOTICES.md */'
+    },
     format: 'cjs',
     platform: 'node',
     target: ['node20'],

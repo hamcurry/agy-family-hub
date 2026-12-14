@@ -33,15 +33,14 @@ let uiState = {
   showAdminLeaveModal: false,
   showBindModal: false,
   bindModalDismissed: false,
+  confirmModal: null,
   busy: false,
   updatingUpstream: false,
   bgSyncing: false,
-  toast: null,
-  exportResult: null,
-  exportRepoResult: null
+  toast: null
 };
 
-const app = new App({ name: 'AgyFamilyHub', version: '5.2.0' }, {});
+const app = new App({ name: 'AgyFamilyHub', version: '5.2.2' }, {});
 
 function cmpVer(vA, vB) {
   const a = String(vA || '0.0.0').split('.').map((x) => parseInt(x, 10) || 0);
@@ -64,6 +63,38 @@ function showToast(msg, type = 'info') {
       render();
     }
   }, 4500);
+}
+
+function askAppConfirm({ title = '操作确认', message = '', confirmText = '确认', cancelText = '取消', danger = false }) {
+  if (uiState.confirmModal && typeof uiState.confirmModal.resolve === 'function') {
+    const prevResolve = uiState.confirmModal.resolve;
+    uiState.confirmModal = null;
+    prevResolve(false);
+  }
+  return new Promise((resolve) => {
+    uiState.confirmModal = {
+      title,
+      message,
+      confirmText,
+      cancelText,
+      danger,
+      resolve
+    };
+    render();
+    setTimeout(() => {
+      document.querySelector('[data-action="confirm-app-modal"]')?.focus();
+    }, 20);
+  });
+}
+
+function closeAppConfirm(accepted) {
+  if (!uiState.confirmModal) return;
+  const modal = uiState.confirmModal;
+  uiState.confirmModal = null;
+  render();
+  if (typeof modal.resolve === 'function') {
+    modal.resolve(Boolean(accepted));
+  }
 }
 
 function escapeHtml(str) {
@@ -240,8 +271,6 @@ async function callTool(name, args = {}, opts = {}) {
         applyIncomingState(sc.state, { preserveMetric: silent });
       }
       if (sc.openDrawer !== undefined) uiState.activeDrawer = sc.openDrawer;
-      if (sc.bundleInfo) uiState.exportResult = sc.bundleInfo;
-      if (sc.exportRepoInfo) uiState.exportRepoResult = sc.exportRepoInfo;
       if (sc.message && !silent) showToast(sc.message, sc.isError ? 'error' : 'success');
     } else if (sc && sc.buckets) {
       applyIncomingState(sc, { preserveMetric: silent });
@@ -1155,9 +1184,9 @@ function renderGuardDrawer() {
         </div>
 
         <div class="sub-card">
-          <div class="sub-title" style="display:flex;justify-content:space-between;align-items:center;">
+          <div class="sub-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
             <span>2. Telegram 机器人简报 &amp; 告警推送</span>
-            <button class="btn btn-xs btn-accent" data-action="push-briefing" ${uiState.busy ? 'disabled' : ''}>✈️ 立即测试推简报</button>
+            <button class="btn btn-xs btn-accent" style="white-space:nowrap;flex-shrink:0;" data-action="push-briefing" ${uiState.busy ? 'disabled' : ''}>✈️ 立即测试推简报</button>
           </div>
           <label class="switch-row">
             <input type="checkbox" id="g-wh-en" ${p.webhookEnabled ? 'checked' : ''} />
@@ -1179,7 +1208,7 @@ function renderGuardDrawer() {
           </label>
           <div class="switch-row" style="flex-wrap:wrap;gap:6px;">
             ${(() => {
-              const totalMins = Math.max(5, Number(p.autoBriefingIntervalMinutes || 180));
+              const totalMins = Math.max(15, Number(p.autoBriefingIntervalMinutes || 180));
               const isExactHours = totalMins >= 60 && totalMins % 60 === 0;
               const dispVal = isExactHours ? totalMins / 60 : totalMins;
               const dispUnit = isExactHours ? 'hours' : 'minutes';
@@ -1188,12 +1217,12 @@ function renderGuardDrawer() {
                   <input type="checkbox" id="g-auto-brief" ${p.autoBriefingEnabled ? 'checked' : ''} />
                   <span><b>⏰ 定时自动群简报</b>：每隔</span>
                 </label>
-                <input type="number" id="g-auto-brief-val" min="1" max="10080" step="1" value="${dispVal}" class="inp inp-num" style="width:56px;padding:2px 6px;" />
+                <input type="number" id="g-auto-brief-val" min="${dispUnit === 'minutes' ? 15 : 1}" max="10080" step="1" value="${dispVal}" class="inp inp-num" style="width:56px;padding:2px 6px;" />
                 <select id="g-auto-brief-unit" class="inp" style="padding:2px 6px;width:66px;">
                   <option value="hours" ${dispUnit === 'hours' ? 'selected' : ''}>小时</option>
                   <option value="minutes" ${dispUnit === 'minutes' ? 'selected' : ''}>分钟</option>
                 </select>
-                <span class="muted">自动推送一次（最少 5 分钟）</span>
+                <span class="muted">自动推送一次（最少 15 分钟）</span>
               `;
             })()}
           </div>
@@ -1297,32 +1326,6 @@ function renderDeployDrawer() {
     isAdmin && sync.configured && (!latestCloudOta || cmpVer(state.clientVersion || '5.2.0', latestCloudOta.version) > 0)
   );
   const ownerEmailPrefill = state.self.memberEmail || state.self.emailCandidate || '';
-  const activeMemberDevs = (state.roster || [])
-    .filter((r) => r.active && r.role !== 'admin')
-    .flatMap((r) => (r.devices || []).filter((d) => !d.revoked));
-  const unmigratedDevsCount = activeMemberDevs.filter((d) => !d.hasDeviceCredential).length;
-  const legacySecurityBarHtml =
-    isAdmin && sync.configured && Number(sync.serverVersion || 0) >= 4.9
-      ? `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--bd-1);display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
-          ${
-            sync.legacyKeyDisabled
-              ? `<span class="mini-tag tag-ok">🔒 仅限独立设备凭证模式已开启（旧版共享密钥与旧配对码已失效）</span>
-                 <button class="btn btn-xs btn-ghost" data-action="toggle-legacy-key" data-disabled="0" ${
-                   uiState.busy ? 'disabled' : ''
-                 }>🔓 临时开启旧版兼容</button>`
-              : `<span class="muted" style="font-size:11.5px;">${
-                  unmigratedDevsCount > 0
-                    ? `🔄 平滑迁移中：还有 ${unmigratedDevsCount} 台在线成员设备待心跳自动升级至独立凭证`
-                    : '✅ 当前成员设备均支持独立凭证，可关闭旧版共享密钥防止历史配对码泄露'
-                }</span>
-                 <button class="btn btn-xs ${
-                   unmigratedDevsCount === 0 ? 'btn-warn-outline' : 'btn-ghost'
-                 }" data-action="toggle-legacy-key" data-disabled="1" ${
-                   uiState.busy ? 'disabled' : ''
-                 }>🔒 关闭旧版共享密钥</button>`
-          }
-        </div>`
-      : '';
 
   const cloudSetupCardHtml = `
     <div class="sub-card">
@@ -1380,7 +1383,6 @@ function renderDeployDrawer() {
             : ''
         }
       </div>
-      ${legacySecurityBarHtml}
       ${
         isAdmin && sync.configured
           ? `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--bd-1);display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
@@ -1431,9 +1433,6 @@ function renderDeployDrawer() {
               ? `🚀 同步官方签名更新 (v${escapeHtml(state.clientVersion)})`
               : `⚡ 本组云端已最新 (v${escapeHtml(latestCloudOta ? latestCloudOta.version : state.clientVersion)})`
           }</button>
-          <button class="btn btn-sm" data-action="export-bundle" ${
-            !sync.configured || uiState.busy ? 'disabled' : ''
-          }>📦 导出通用安装包 (.zip)</button>
         </div>
         ${upstreamConfigRowHtml}
       </div>`
@@ -1477,7 +1476,7 @@ function renderOnboardingHero() {
             <span class="onboard-role-title">🔗 我是成员 · 加入家庭组</span>
             <span class="mini-tag tag-blue">成员一键接入</span>
           </div>
-          <div class="onboard-desc">粘贴家庭组管理员发给您的 <code>AGYCAR-...</code> 一次性配对码即可接入。<br/><span class="muted" style="font-size:11.5px;">隐私与更新说明：上报模型 Token 计数、绑定邮箱、主机名、系统平台与匿名设备标识（不含对话正文或 OAuth 令牌），自动接收经项目官方发布公钥 (<code>Ed25519</code>) 验签的版本更新，加入后可随时在「👥 成员」断开退出。</span></div>
+          <div class="onboard-desc">粘贴家庭组管理员发给您的 <code>AGYCAR-...</code> 一次性配对码即可接入。<br/><span class="muted" style="font-size:11.5px;">隐私与更新说明：仅统计配对入组起新产生的模型 Token 计数（不回传本机历史旧日志），并上报绑定邮箱、主机名、系统平台与匿名设备标识（不含对话正文或 OAuth 令牌），自动接收经项目官方发布公钥 (<code>Ed25519</code>) 验签的版本更新，加入后可随时在「👥 成员」断开退出。</span></div>
           <div class="onboard-input-row">
             <input type="text" id="inp-onboard-token" class="inp" placeholder="在此粘贴 AGYCAR-... 一次性配对码" style="flex:1;min-width:190px;font-family:ui-monospace,Consolas,monospace;" />
             <button class="btn btn-sm btn-primary" data-action="submit-pair-token" ${
@@ -1549,6 +1548,25 @@ function renderAdminLeaveModal() {
         <div class="modal-actions">
           <button class="btn btn-sm btn-ghost" data-action="close-admin-leave-modal">取消</button>
           <button class="btn btn-sm btn-primary" data-action="confirm-admin-leave" ${uiState.busy ? 'disabled' : ''}>确认断开并清空本机历史</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderConfirmModal() {
+  if (!uiState.confirmModal) return '';
+  const m = uiState.confirmModal;
+  return `
+    <div class="modal-backdrop">
+      <div class="modal-card" style="max-width:440px;">
+        <div class="modal-title">${escapeHtml(m.title)}</div>
+        <div class="modal-hint" style="white-space:pre-line;line-height:1.6;">${escapeHtml(m.message)}</div>
+        <div class="modal-actions">
+          <button class="btn btn-sm btn-ghost" data-action="cancel-app-modal">${escapeHtml(m.cancelText || '取消')}</button>
+          <button class="btn btn-sm ${m.danger ? 'btn-danger' : 'btn-primary'}" data-action="confirm-app-modal">${escapeHtml(
+            m.confirmText || '确认'
+          )}</button>
         </div>
       </div>
     </div>
@@ -1649,18 +1667,6 @@ function render() {
           <button class="btn btn-xs" data-action="purge-legacy-plain-backups" ${uiState.busy ? 'disabled' : ''}>🧹 清理旧明文备份</button>
         </div>`
       : '';
-  const exportBannerHtml = uiState.exportResult
-    ? `<div class="alert alert-ok" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-        <span>🎉 <b>新成员一键安装包已生成：</b><code>${escapeHtml(uiState.exportResult.zipPath || '')}</code></span>
-        <div style="display:flex;gap:6px;">
-          <button class="btn btn-xs" data-action="copy-text" data-text="${escapeHtml(
-            uiState.exportResult.zipPath || ''
-          )}">复制路径</button>
-          <button class="btn btn-xs btn-ghost" data-action="dismiss-export">✕</button>
-        </div>
-      </div>`
-    : '';
-
   const hasGhUpdate = Boolean(state.self.isAdmin && state.upstream && state.upstream.hasUpdate);
   const saasUpdateBtnHtml = hasGhUpdate
     ? `<button class="saas-update-pill" data-action="pull-upstream-relay" title="检测到 GitHub 官方签名新版本 v${escapeHtml(
@@ -1693,12 +1699,13 @@ function render() {
 
   root.innerHTML = `
     ${toastHtml}
+    ${renderConfirmModal()}
     ${renderBindModal()}
     ${renderRecoveryPassModal()}
     ${renderAdminLeaveModal()}
     <header class="topbar">
       <div class="topbar-left">
-        <div class="brand">AGY 家庭用量面板 <span class="ver">v${escapeHtml(state.clientVersion || '5.2.0')}</span></div>
+        <div class="brand">AGY 家庭用量面板 <span class="ver">v${escapeHtml(state.clientVersion || '5.2.2')}</span></div>
         ${saasUpdateBtnHtml}
         ${identBtnHtml}
         ${syncDotHtml}
@@ -1719,13 +1726,6 @@ function render() {
               : ''
           }
         </nav>
-        ${
-          state.self.isAdmin
-            ? `<button class="btn btn-sm btn-accent" data-action="push-briefing" title="一键推送当前四池余量与排行简报到 Telegram 机器人" ${
-                uiState.busy ? 'disabled' : ''
-              }>✈️ 推简报</button>`
-            : ''
-        }
         <button class="btn btn-sm btn-primary" data-action="refresh" ${uiState.busy ? 'disabled' : ''}>${
     uiState.busy ? '同步中...' : '🔄 同步'
   }</button>
@@ -1736,7 +1736,6 @@ function render() {
     ${selfBlockedBanner}
     ${syncErrHtml}
     ${legacyPlainBannerHtml}
-    ${exportBannerHtml}
     ${renderOnboardingHero()}
     ${renderRosterDrawer()}
     ${renderTrendsDrawer()}
@@ -1774,6 +1773,14 @@ document.addEventListener('click', async (ev) => {
   const btn = ev.target.closest('[data-action]');
   if (!btn) return;
   const action = btn.getAttribute('data-action');
+
+  if (action === 'confirm-app-modal') {
+    closeAppConfirm(true);
+    return;
+  } else if (action === 'cancel-app-modal') {
+    closeAppConfirm(false);
+    return;
+  }
 
   if (action === 'nav-drawer') {
     toggleDrawer(btn.getAttribute('data-drawer') || '');
@@ -1838,7 +1845,7 @@ document.addEventListener('click', async (ev) => {
     if (state?.self?.adminKeyPreview) copyTextSafe(state.self.adminKeyPreview);
   } else if (action === 'fill-cur-ver') {
     const inp = document.getElementById('g-min-ver');
-    if (inp) inp.value = btn.getAttribute('data-ver') || '5.2.0';
+    if (inp) inp.value = btn.getAttribute('data-ver') || '5.2.2';
   } else if (action === 'calib-pool-baseline') {
     const bucketId = btn.getAttribute('data-bucket') || 'all';
     await callTool('app_calibrate_pool_baselines', { bucketId });
@@ -1880,7 +1887,13 @@ document.addEventListener('click', async (ev) => {
     const nm = btn.getAttribute('data-name') || em;
     const cdTip =
       '\n\n💡 Google 家庭组规则提醒：若您同时在 Google One 官方家庭组中移除成员，对方可能触发 Google 官方的 12 个月跨家庭组冷却期限制。';
-    if (window.confirm(`确认从插件花名册移除「${nm}」吗？${cdTip}`)) {
+    const ok = await askAppConfirm({
+      title: '🗑️ 移除家庭组花名册成员',
+      message: `确认从插件花名册移除「${nm}」吗？${cdTip}`,
+      confirmText: '确认移除',
+      danger: true
+    });
+    if (ok) {
       await callTool('app_roster_remove', { targetEmail: em });
     }
   } else if (action === 'toggle-revoke-device') {
@@ -1938,7 +1951,7 @@ document.addEventListener('click', async (ev) => {
         autoBriefingIntervalMinutes: (() => {
           const v = Math.max(1, Number(document.getElementById('g-auto-brief-val')?.value || 3));
           const u = document.getElementById('g-auto-brief-unit')?.value || 'hours';
-          return Math.max(5, Math.min(10080, Math.round(u === 'minutes' ? v : v * 60)));
+          return Math.max(15, Math.min(10080, Math.round(u === 'minutes' ? v : v * 60)));
         })()
       }
     });
@@ -1946,12 +1959,6 @@ document.addEventListener('click', async (ev) => {
     if (state?.appsScriptCode) copyTextSafe(state.appsScriptCode);
   } else if (action === 'copy-text') {
     copyTextSafe(btn.getAttribute('data-text') || '');
-  } else if (action === 'dismiss-export') {
-    uiState.exportResult = null;
-    render();
-  } else if (action === 'dismiss-export-repo') {
-    uiState.exportRepoResult = null;
-    render();
   } else if (action === 'save-upstream') {
     const upstreamRepo = (document.getElementById('inp-upstream-repo')?.value || '').trim();
     await callTool('app_dispatch_action', {
@@ -1967,13 +1974,13 @@ document.addEventListener('click', async (ev) => {
   } else if (action === 'pull-upstream-local' || action === 'pull-upstream-relay') {
     const remoteVer = (state && state.upstream && state.upstream.remoteVersion) || '';
     const repoLabel = (state && state.upstream && state.upstream.displayLabel) || 'GitHub';
-    if (
-      action === 'pull-upstream-relay' &&
-      !window.confirm(
-        `即将从 ${repoLabel} 拉取 v${remoteVer} 并校验项目官方离线 Ed25519 发布签名，通过后更新本机并同步给本组所有成员。\n\n建议先在 GitHub 查看该版本的更新说明再继续。确认更新？`
-      )
-    ) {
-      return;
+    if (action === 'pull-upstream-relay') {
+      const ok = await askAppConfirm({
+        title: `🔄 拉取 GitHub 官方签名版本 v${remoteVer}`,
+        message: `即将从 ${repoLabel} 拉取 v${remoteVer} 并校验项目官方离线 Ed25519 发布签名，通过后更新本机并同步给本组所有成员。\n\n建议先在 GitHub 查看该版本的更新说明再继续。确认更新？`,
+        confirmText: '确认更新并同步全组'
+      });
+      if (!ok) return;
     }
     const upstreamRepoEl = document.getElementById('inp-upstream-repo');
     const payload = { relayToFamily: action === 'pull-upstream-relay' };
@@ -1990,12 +1997,6 @@ document.addEventListener('click', async (ev) => {
       uiState.updatingUpstream = false;
       render();
     }
-  } else if (action === 'export-opensource') {
-    const upstreamRepo = (document.getElementById('inp-upstream-repo')?.value || '').trim();
-    await callTool('app_dispatch_action', {
-      actionName: 'export_opensource_repo',
-      payload: { upstreamRepo }
-    });
   } else if (action === 'open-gas-site') {
     try {
       const caps = app.getHostCapabilities();
@@ -2038,11 +2039,14 @@ document.addEventListener('click', async (ev) => {
       payload: { pairingToken: tokenVal }
     });
   } else if (action === 'leave-family-group') {
-    if (
-      window.confirm(
-        '确认退出当前家庭组并断开云端同步吗？\n\n退出后本机将停止向该家庭组上报数据，并清空本地保存的设备凭证、原绑定邮箱及旧组本地历史记录（防止加入其他家庭组时串入旧数据）。'
-      )
-    ) {
+    const ok = await askAppConfirm({
+      title: '🚪 退出当前家庭组',
+      message:
+        '确认退出当前家庭组并断开云端同步吗？\n\n退出后本机将停止向该家庭组上报数据，并清空本地保存的设备凭证、原绑定邮箱及旧组本地历史记录（防止加入其他家庭组时串入旧数据）。',
+      confirmText: '确认退出并清理本机',
+      danger: true
+    });
+    if (ok) {
       await callTool('app_dispatch_action', {
         actionName: 'leave_family_group',
         payload: { confirmAdminReset: false }
@@ -2053,14 +2057,23 @@ document.addEventListener('click', async (ev) => {
     render();
     setTimeout(() => document.getElementById('inp-leave-bak-pass1')?.focus(), 30);
   } else if (action === 'purge-legacy-plain-backups') {
-    if (
-      window.confirm(
-        '确认已导出并妥善保存新版 AGYADM2-... 口令加密恢复码，并安全擦除删除本机旧版明文 *.backup.json 文件吗？（现有的 *.enc.json 加密备份不受影响）'
-      )
-    ) {
+    const plainFiles = Array.isArray(state?.adminInfo?.legacyPlainBackupFiles)
+      ? state.adminInfo.legacyPlainBackupFiles
+      : [];
+    const plainCnt = plainFiles.length || Number(state?.adminInfo?.legacyPlainBackupCount || 0);
+    const filesDetail = plainFiles.length
+      ? `\n\n将安全擦除以下 ${plainFiles.length} 个旧版明文备份文件（涵盖本机备份目录内所有家庭组的旧明文 *.backup.json，现有的 *.enc.json 加密备份不受影响）：\n• ${plainFiles.join('\n• ')}`
+      : `\n\n将安全擦除备份目录内的 ${plainCnt} 个旧版明文 *.backup.json 文件（现有的 *.enc.json 加密备份不受影响）。`;
+    const ok = await askAppConfirm({
+      title: '🧹 清理旧版明文备份文件',
+      message: `确认已导出并妥善保存新版 AGYADM2-... 口令加密恢复码吗？${filesDetail}`,
+      confirmText: '确认安全擦除',
+      danger: true
+    });
+    if (ok) {
       await callTool('app_dispatch_action', {
         actionName: 'purge_legacy_plain_backups',
-        payload: { confirmPurge: true }
+        payload: { confirmPurge: true, confirmedFiles: plainFiles }
       });
     }
   } else if (action === 'close-admin-leave-modal') {
@@ -2191,22 +2204,6 @@ document.addEventListener('click', async (ev) => {
       actionName: 'save_deploy_settings',
       payload
     });
-  } else if (action === 'toggle-legacy-key') {
-    const wantDisable = btn.getAttribute('data-disabled') === '1';
-    if (
-      wantDisable &&
-      !window.confirm(
-        '关闭旧版共享密钥兼容通道后：\n• 任何旧版 AGYCAR-... 配对码与历史共享 familyKey 将立即失效；\n• 已升级至独立设备凭证的成员不受影响，新成员凭一次性配对码正常加入家庭组。\n\n确认关闭旧版共享密钥？'
-      )
-    ) {
-      return;
-    }
-    await callTool('app_dispatch_action', {
-      actionName: 'set_legacy_key_disabled',
-      payload: { disabled: wantDisable }
-    });
-  } else if (action === 'export-bundle') {
-    await callTool('app_export_bundle', {});
   } else if (action === 'publish-ota') {
     await callTool('app_publish_ota', {});
   } else if (action === 'shift-period') {
@@ -2241,7 +2238,10 @@ document.addEventListener('change', async (ev) => {
 });
 
 document.addEventListener('keydown', async (ev) => {
-  if (ev.key === 'Enter' && ev.target && ev.target.id === 'inp-modal-bind') {
+  if (ev.key === 'Escape' && uiState.confirmModal) {
+    ev.preventDefault();
+    closeAppConfirm(false);
+  } else if (ev.key === 'Enter' && ev.target && ev.target.id === 'inp-modal-bind') {
     ev.preventDefault();
     document.querySelector('[data-action="confirm-bind"]')?.click();
   } else if (ev.key === 'Enter' && ev.target && ev.target.id === 'inp-onboard-token') {

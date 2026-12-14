@@ -248,7 +248,11 @@ async function runTests() {
       }
       fs.writeFileSync(hStorePath, JSON.stringify(hStore), 'utf8');
 
-      const pairHeavy = await core.pairWithCarpoolToken(heavyDir, heavySeat.pairingToken, { scanLocal: false, pollAgyCli: false });
+      const pairHeavy = await core.pairWithCarpoolToken(heavyDir, heavySeat.pairingToken, {
+        scanLocal: false,
+        pollAgyCli: false,
+        preservePrePairingHistory: true
+      });
       assert.strictEqual(pairHeavy.ok, true, 'First-time pairing with 4,300 events across multiple batches MUST succeed: ' + pairHeavy.syncError);
       assert(core.loadConfig(heavyDir).deviceToken.startsWith('dtok_'), 'Issued deviceToken from batch 0 must be persisted');
       assert.strictEqual(Object.keys(pairHeavy.store.syncedEventSigs).length, 4300, 'All 4,300 events must be marked synced');
@@ -343,21 +347,12 @@ async function runTests() {
       await core.syncAll(localOnlyDir, { scanLocal: false, pollAgyCli: false });
       assert.strictEqual(fs.readdirSync(airgapDriveDir).length, 0, 'local_only mode MUST write 0 files to Google Drive folder');
 
-      // 14) Non-destructive exportFamilyBundle subdir check & clean file-level whitelist (GPT High #05 & Low #15)
-      const dirtyBundleOut = path.join(tmpRoot, 'bundle-dirty');
-      fs.mkdirSync(path.join(dirtyBundleOut, 'family-usage'), { recursive: true });
-      const preciousUserFile = path.join(dirtyBundleOut, 'family-usage', 'my-precious-notes.txt');
-      fs.writeFileSync(preciousUserFile, 'DO NOT DELETE ME', 'utf8');
-      assert.throws(
-        () => core.exportFamilyBundle(core.loadConfig(ownerDir), dirtyBundleOut, { sourcePluginRoot: REPO_ROOT, skipSignatureCheck: true }),
-        /非安装包文件/
-      );
-      assert.strictEqual(fs.existsSync(preciousUserFile), true, 'exportFamilyBundle MUST NOT rmSync existing user files inside family-usage/');
-      const cleanBundleOut = path.join(tmpRoot, 'bundle-clean');
-      const expRes = core.exportFamilyBundle(core.loadConfig(ownerDir), cleanBundleOut, { sourcePluginRoot: REPO_ROOT, skipSignatureCheck: true });
-      assert(expRes.zipPath && fs.existsSync(expRes.zipPath), 'Atomic .zip installer must be created');
-      const bundledJson = JSON.parse(fs.readFileSync(path.join(expRes.bundlePluginDir, 'bundled-config.json'), 'utf8'));
-      assert.deepStrictEqual(bundledJson.policy.exemptEmails, [], 'Bundled config must not leak admin exemptEmails');
+      // 14) Local export functions removed: installers are only built by `npm run package` from a signed repo
+      for (const removedFn of ['exportFamilyBundle', 'generateInstallerScriptsInto', 'createCrossPlatformZip']) {
+        assert.strictEqual(core[removedFn], undefined, `Removed local export function ${removedFn} must stay removed`);
+      }
+      const removedExportActRes = await core.handleDynamicAppAction(ownerDir, 'export_family_installer', {});
+      assert.strictEqual(String(removedExportActRes.message || ''), '', 'export_family_installer action must fall through as an unknown no-op');
 
       // 15) Raw GitHub cloud script mandatory setupAdmin() bootstrap token check (GPT High #06)
       const rawMock = createGasMockSandbox(rawGas, 'rawdeployer@example.com');
@@ -417,16 +412,730 @@ async function runTests() {
       assert.strictEqual(loadedSecProps.revokedTokenHashes[fakeHashes300[299]], true);
 
       // 18) Zero-require first-install verification & encrypted Unix/Windows uninstaller checks (GPT High #02 & Low #14)
-      const winInstTxt = fs.readFileSync(path.join(REPO_ROOT, 'install-windows.ps1'), 'utf8');
-      const winUninstTxt = fs.readFileSync(path.join(REPO_ROOT, 'uninstall-windows.ps1'), 'utf8');
-      const unixInstTxt = fs.readFileSync(path.join(REPO_ROOT, 'install-mac-linux.sh'), 'utf8');
-      const unixUninstTxt = fs.readFileSync(path.join(REPO_ROOT, 'uninstall-mac-linux.sh'), 'utf8');
+      // v5.2.1: install / update / repair / uninstall are merged into one setup script per platform
+      const winInstTxt = fs.readFileSync(path.join(REPO_ROOT, 'setup', 'agy-setup.ps1'), 'utf8');
+      const winUninstTxt = winInstTxt;
+      const unixInstTxt = fs.readFileSync(path.join(REPO_ROOT, 'setup', 'agy-setup.sh'), 'utf8');
+      const unixUninstTxt = unixInstTxt;
+      const winLauncherTxt = fs.readFileSync(path.join(REPO_ROOT, 'AGY Family Hub (Windows).cmd'), 'utf8');
+      const macLauncherTxt = fs.readFileSync(path.join(REPO_ROOT, 'AGY Family Hub (macOS).command'), 'utf8');
+      assert(winLauncherTxt.includes('setup\\agy-setup.ps1'), 'Windows launcher must run setup\\agy-setup.ps1');
+      assert(macLauncherTxt.startsWith('#!/bin/bash\n') && macLauncherTxt.includes('./setup/agy-setup.sh') && !macLauncherTxt.includes('\r'), 'macOS launcher must be an LF bash script running ./setup/agy-setup.sh');
+      const coreSrcTxt = fs.readFileSync(path.join(REPO_ROOT, 'lib', 'core.cjs'), 'utf8');
+      const corePubKeyB64 = (coreSrcTxt.match(/OFFICIAL_RELEASE_PUBLIC_KEY_PEM = \[\s*'-----BEGIN PUBLIC KEY-----',\s*'([A-Za-z0-9+/=]+)'/) || [])[1];
+      assert(corePubKeyB64, 'core.cjs must declare the official release public key');
+      for (const [setupName, setupTxt] of [['agy-setup.ps1', winInstTxt], ['agy-setup.sh', unixInstTxt]]) {
+        const keysInSetup = setupTxt.match(/MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=/g) || [];
+        assert(keysInSetup.length >= 1 && keysInSetup.every((k) => k === corePubKeyB64), `${setupName} official public key must match lib/core.cjs`);
+      }
+      for (const oldInstaller of ['install-windows.ps1', 'uninstall-windows.ps1', 'install-mac-linux.sh', 'uninstall-mac-linux.sh', 'install-windows.cmd', 'uninstall-windows.cmd']) {
+        assert.strictEqual(fs.existsSync(path.join(REPO_ROOT, oldInstaller)), false, `Legacy installer ${oldInstaller} must be removed`);
+      }
       assert.strictEqual(winInstTxt.includes('verifyLocalPluginOfficialSignature'), false, 'Windows installer must verify via pure Node crypto before loading core.cjs');
       assert.strictEqual(unixInstTxt.includes('verifyLocalPluginOfficialSignature'), false, 'Unix installer must verify via pure Node crypto before loading core.cjs');
-      assert(winUninstTxt.includes('-AsSecureString') && winUninstTxt.includes('$secPass2'), 'Windows uninstaller must read and confirm backup passphrase twice with -AsSecureString');
+      assert(winUninstTxt.includes('-AsSecureString') && winUninstTxt.includes('$bakPass2'), 'Windows uninstaller must read and confirm backup passphrase twice with -AsSecureString');
+      assert(winUninstTxt.includes('$bakPass -cne $bakPass2'), 'Windows uninstaller must compare backup passphrases case-sensitively with -cne');
+      assert(winUninstTxt.includes('$hasOrphanOtaKey') && winUninstTxt.includes('if(!cfg.adminKey)process.exit(0);'), 'Windows uninstaller must skip orphan ota-signing-key without adminKey');
       assert(unixUninstTxt.includes('BAK_PASS2'), 'Unix uninstaller must confirm hidden backup passphrase twice');
+      assert(unixUninstTxt.includes('HAS_ORPHAN_OTA') && unixUninstTxt.includes('if(!cfg.adminKey)process.exit(0);'), 'Unix uninstaller must skip orphan ota-signing-key without adminKey');
       assert(unixUninstTxt.includes('grep -Eq \'"adminKey"[[:space:]]*:[[:space:]]*"[^"]+"\''), 'Unix uninstaller must use valid single-quoted grep -Eq regex');
       assert.strictEqual(unixUninstTxt.includes('.backup.json'), false, 'Unix uninstaller must not copy plaintext .backup.json');
+
+      // 19) Multi-batch (>2,000 events) first-time pairing mid-stream network drop MUST preserve issued deviceToken & resume cleanly (v5.2.1 #1 & #8)
+      await core.syncAll(ownerDir, { action: 'roster_upsert', scanLocal: false, pollAgyCli: false, targetEmail: 'partial@example.com', targetDisplayName: 'PartialUser' });
+      const partialSeatTok = core.getFastDashboardState(ownerDir, { omitAppsScript: true }).roster.find((r) => r.email === 'partial@example.com').pairingToken;
+
+      let failNextSyncPost = false;
+      const flakySrv = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', (c) => { body += c; });
+        req.on('end', () => {
+          const parsedReq = body ? JSON.parse(body) : {};
+          if (failNextSyncPost) {
+            res.writeHead(502, { 'Content-Type': 'text/plain' });
+            res.end('Bad Gateway simulated drop');
+            return;
+          }
+          // After batch 0 (pair_invite) succeeds and issues deviceToken, fail batch 1!
+          if (parsedReq.action === 'pair_invite') {
+            failNextSyncPost = true;
+          }
+          const out = sandbox.doPost({ postData: { contents: body } });
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(out._txt);
+        });
+      });
+      await new Promise((r) => flakySrv.listen(0, '127.0.0.1', r));
+      const flakyEp = 'http://127.0.0.1:' + flakySrv.address().port + '/exec';
+      try {
+        const decodedPartial = core.decodeCarpoolPairingToken(partialSeatTok);
+        const flakyToken = core.encodeCarpoolPairingToken({
+          endpointUrl: flakyEp,
+          inviteToken: decodedPartial.inviteToken,
+          otaPublicKeyPem: decodedPartial.otaPublicKeyPem
+        });
+        const partialDir = path.join(tmpRoot, 'partial-member');
+        const pCfg0 = core.loadConfig(partialDir);
+        const pStore0 = core.loadLocalStore(partialDir);
+        for (let k = 0; k < 2500; k++) {
+          pStore0.store.localEvents['h_part_' + k + ':1'] = ['h_part_' + k + ':1', nowSec - 3000 + (k % 2500), 'gemini-4-pro', 10, 0, 0, 0, 1, pCfg0.deviceSlug];
+        }
+        fs.writeFileSync(pStore0.storePath, JSON.stringify(pStore0.store), 'utf8');
+
+        const midDropAct = await core.handleDynamicAppAction(
+          partialDir,
+          'pair_carpool_token',
+          { pairingToken: flakyToken },
+          { preservePrePairingHistory: true, scanLocal: false, pollAgyCli: false }
+        );
+        assert.strictEqual(midDropAct.isError, true, 'Batch 1 HTTP 502 must report partial sync error');
+        assert(midDropAct.message.includes('无需重新粘贴配对码'), 'Partial batch failure after token issuance must tell user to click sync without re-pairing');
+        const savedAfterDropCfg = core.loadConfig(partialDir);
+        assert(savedAfterDropCfg.deviceToken && savedAfterDropCfg.deviceToken.startsWith('dtok_'), 'Issued deviceToken from batch 0 MUST NOT be wiped by rollback!');
+        assert.strictEqual(savedAfterDropCfg.memberEmail, 'partial@example.com');
+        const storeAfterDrop = core.loadLocalStore(partialDir).store;
+        const totalLocalEventsCount = Object.keys(storeAfterDrop.localEvents).length;
+        assert(totalLocalEventsCount >= 2500, 'All 2,500 seeded events must remain in local store');
+        assert.strictEqual(Object.keys(storeAfterDrop.syncedEventSigs).length, 2000, 'Batch 0 (2,000 events) must stay marked synced');
+
+        // Lift network drop -> next normal sync resumes remaining batches with saved deviceToken!
+        failNextSyncPost = false;
+        const resumeRes = await core.syncAll(partialDir, { action: 'sync', scanLocal: false, pollAgyCli: false });
+        assert.strictEqual(resumeRes.syncError, '', 'Resumed sync after transient drop must succeed: ' + resumeRes.syncError);
+        assert.strictEqual(Object.keys(resumeRes.store.syncedEventSigs).length, totalLocalEventsCount, 'All remaining events must complete on resume');
+
+        // Conversely, if batch 0 ITSELF fails before any deviceToken is acquired, full rollback MUST restore both config.json and usage-store.json + Item #8 guidance shown
+        failNextSyncPost = true;
+        const batch0FailDir = path.join(tmpRoot, 'batch0-fail-member');
+        const b0PreStore = core.loadLocalStore(batch0FailDir);
+        b0PreStore.store.localEvents['h_b0_keep:1'] = ['h_b0_keep:1', nowSec - 120, 'gemini-4-pro', 100, 0, 0, 0, 1, 'dev-b0'];
+        fs.writeFileSync(b0PreStore.storePath, JSON.stringify(b0PreStore.store), 'utf8');
+        const fakeUnusedTok = core.encodeCarpoolPairingToken({
+          endpointUrl: flakyEp,
+          inviteToken: 'inv_' + crypto.randomBytes(16).toString('hex'),
+          otaPublicKeyPem: decodedPartial.otaPublicKeyPem
+        });
+        const b0FailAct = await core.handleDynamicAppAction(
+          batch0FailDir,
+          'pair_carpool_token',
+          { pairingToken: fakeUnusedTok },
+          { scanLocal: false, pollAgyCli: false }
+        );
+        assert.strictEqual(b0FailAct.isError, true);
+        assert.strictEqual(b0FailAct.state.self.needsOnboarding, true, 'Batch 0 failure with 0 acquired token must roll back to onboarding');
+        assert.strictEqual(Boolean(core.loadLocalStore(batch0FailDir).store.localEvents['h_b0_keep:1']), true, 'Batch 0 failure rollback MUST restore pre-existing usage-store.json history');
+        assert(b0FailAct.message.includes('请联系管理员在「👥 成员」点 🔄 重新生成'), 'Batch 0 network failure message must include Item #8 regen guidance');
+      } finally {
+        await new Promise((r) => flakySrv.close(r));
+      }
+
+      // 20) Redistribution license compliance (LICENSE + THIRD_PARTY_NOTICES.md in bundle, ZIP, installers & server.cjs legal header) + removal of obsolete exportOpenSourceGithubRepo (v5.2.1 #2 & #6)
+      assert.strictEqual(core.exportOpenSourceGithubRepo, undefined, 'Obsolete incomplete exportOpenSourceGithubRepo must be removed');
+      assert(winInstTxt.includes("'LICENSE', 'THIRD_PARTY_NOTICES.md'"), 'Windows installer copy list must include LICENSE and THIRD_PARTY_NOTICES.md');
+      const packagerTxt = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'package.cjs'), 'utf8');
+      assert(packagerTxt.includes("'LICENSE',") && packagerTxt.includes("'THIRD_PARTY_NOTICES.md',"), 'Release packager must ship LICENSE and THIRD_PARTY_NOTICES.md');
+      assert(unixInstTxt.includes('LICENSE THIRD_PARTY_NOTICES.md'), 'Unix installer copy list must include LICENSE and THIRD_PARTY_NOTICES.md');
+      const serverBundleHead = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'server.cjs'), 'utf8').slice(0, 300);
+      assert(serverBundleHead.includes('MIT License') && serverBundleHead.includes('THIRD_PARTY_NOTICES.md'), 'Bundled scripts/server.cjs must retain top-level license & third-party notice comment');
+
+      // 21) Legacy plain backup file listing & redaction + restoreAdminRecoveryCode 3-file rollback on rejected adminKey (v5.2.1 #4 & #7)
+      const bakTestDataDir = path.join(tmpRoot, 'bak-list-check', 'plugin-data');
+      core.saveLocalConfig(bakTestDataDir, { adminKey: 'adm_list_check_123' });
+      const siblingBakDir = path.join(tmpRoot, 'bak-list-check', 'family-usage-admin-backup');
+      fs.mkdirSync(siblingBakDir, { recursive: true });
+      fs.writeFileSync(path.join(siblingBakDir, 'admin-groupA-old.backup.json'), '{"a":"legacy1"}', 'utf8');
+      fs.writeFileSync(path.join(siblingBakDir, 'admin-groupB-old.backup.json'), '{"a":"legacy2"}', 'utf8');
+      fs.writeFileSync(path.join(siblingBakDir, 'admin-groupA-new.enc.json'), '{"format":"v2"}', 'utf8');
+      assert.deepStrictEqual(core.listLegacyPlainAdminBackups(bakTestDataDir), ['admin-groupA-old.backup.json', 'admin-groupB-old.backup.json']);
+      const bakAdminState = core.getFastDashboardState(bakTestDataDir, { omitAppsScript: true });
+      assert.strictEqual(bakAdminState.adminInfo.legacyPlainBackupCount, 2);
+      assert.strictEqual(core.redactStateForModelToolResult(bakAdminState).adminInfo.legacyPlainBackupFiles.length, 0, 'Model-redacted state must not expose local backup filenames');
+
+      // Failed cloud verification during restoreAdminRecoveryCode must cleanly roll back config.json, ota-signing-key.json, and usage-store.json
+      const badRecPayload = zlib.deflateRawSync(Buffer.from(JSON.stringify({ v: 3, u: ep, k: 'fam_e2e_master', a: 'adm_wrong_key_00000', e: 'owner@example.com', pk: ephPub, sk: ephPriv }), 'utf8'));
+      const badSalt = crypto.randomBytes(16);
+      const badIv = crypto.randomBytes(12);
+      const badAes = crypto.scryptSync('ValidPass#12345', badSalt, 32, { N: 32768, r: 8, p: 1, maxmem: 67108864 });
+      const badCipher = crypto.createCipheriv('aes-256-gcm', badAes, badIv);
+      const badEnc = Buffer.concat([badCipher.update(badRecPayload), badCipher.final()]);
+      const badCode = 'AGYADM2-' + Buffer.concat([Buffer.from([3]), badSalt, badIv, badCipher.getAuthTag(), badEnc]).toString('base64url');
+      const rbTargetDir = path.join(tmpRoot, 'rb-three-files');
+      core.saveLocalConfig(rbTargetDir, { memberEmail: 'keepme@example.com', displayName: 'KeepMe' });
+      const rbStore = core.loadLocalStore(rbTargetDir);
+      rbStore.store.localEvents['h_keep_1:1'] = ['h_keep_1:1', nowSec - 30, 'gemini-4-pro', 500, 0, 100, 0, 1, 'dev-keep'];
+      fs.writeFileSync(rbStore.storePath, JSON.stringify(rbStore.store), 'utf8');
+      await assert.rejects(() => core.restoreAdminRecoveryCode(rbTargetDir, badCode, 'ValidPass#12345'), /管理员身份云端核验未通过/);
+      assert.strictEqual(core.loadConfig(rbTargetDir).memberEmail, 'keepme@example.com', 'config.json must roll back after rejected recovery');
+      assert.strictEqual(fs.existsSync(path.join(rbTargetDir, 'ota-signing-key.json')), false, 'Newly written ota-signing-key.json must be removed on rollback');
+      assert.strictEqual(Boolean(core.loadLocalStore(rbTargetDir).store.localEvents['h_keep_1:1']), true, 'usage-store.json events must roll back intact');
+
+      // 22) v5.2.2: Default first-time pairing timestamp cutoff + calibration anti-inflation guard + cloud officialCodeHashes whitelist + mobile TG Option B format
+      await core.syncAll(ownerDir, { action: 'roster_upsert', scanLocal: false, pollAgyCli: false, targetEmail: 'freshjoin@example.com', targetDisplayName: 'FreshJoin' });
+      const freshJoinTok = core.getFastDashboardState(ownerDir, { omitAppsScript: true }).roster.find((r) => r.email === 'freshjoin@example.com').pairingToken;
+      const freshJoinDir = path.join(tmpRoot, 'fresh-join-cutoff');
+      const fjStore0 = core.loadLocalStore(freshJoinDir);
+      // Seed $400 of pre-joining personal logs (2 days before joining) — MUST NOT leak into family group on default first-time pairing!
+      fjStore0.store.localEvents['h_prejoin_1:1'] = ['h_prejoin_1:1', nowSec - 172800, 'gemini-4-carbon-high', 5000000, 0, 1000000, 0, 1, 'dev-pre'];
+      fs.writeFileSync(fjStore0.storePath, JSON.stringify(fjStore0.store), 'utf8');
+      const beforeJoinSec = Math.floor(Date.now() / 1000);
+      const fjRes = await core.pairWithCarpoolToken(freshJoinDir, freshJoinTok, { scanLocal: false, pollAgyCli: false });
+      assert.strictEqual(fjRes.ok, true);
+      assert.strictEqual(Object.keys(core.loadLocalStore(freshJoinDir).store.localEvents).length, 0, 'Default first-time pairing MUST purge pre-join local history');
+      assert(core.loadLocalStore(freshJoinDir).store.memberCutoffSec >= beforeJoinSec, 'Default first-time pairing MUST set memberCutoffSec to join timestamp');
+      await core.syncAll(ownerDir, { action: 'get', scanLocal: false, pollAgyCli: false });
+      const cloudFreshEvs = (core.loadLocalStore(ownerDir).store.remoteCache.members['freshjoin@example.com'] || {}).events || [];
+      assert.strictEqual(cloudFreshEvs.length, 0, 'Zero pre-join historical logs may enter cloud family pool');
+
+      // Calibration anti-inflation guard: when pre-install logs inflate cumulative impliedPool100Usd ($5,377) >25% above cleanBenchmarkUsd ($2,975), safeCalibrateUsd redirects to $2,975!
+      const calStore = core.loadLocalStore(path.join(tmpRoot, 'cal-anti-inflate')).store;
+      const calCfg = core.saveLocalConfig(path.join(tmpRoot, 'cal-anti-inflate'), {
+        memberEmail: 'cal@example.com',
+        adminKey: 'adm_cal_1',
+        anchors: {
+          source: 'agy_cli',
+          geminiWeeklyResetMs: (nowSec + 4 * 86400) * 1000,
+          officialQuota: {
+            capturedAt: new Date(nowSec * 1000).toISOString(),
+            capturedBy: 'cal',
+            buckets: [{ id: 'gemini-weekly', remainingPct: 65.85, usedPct: 34.15, resetMs: (nowSec + 4 * 86400) * 1000 }]
+          }
+        }
+      });
+      calStore.calibrationAlgoVersion = 2;
+      calStore.calibrationSamples = { 'gemini-5h': [], 'gemini-weekly': [2968.8, 2975.0, 2980.75], '3p-5h': [], '3p-weekly': [] };
+      // ~1836 USD in gemini-weekly at 34.15% officialUsedPct -> implied ~$5376 (> 2975 * 1.25)
+      calStore.localEvents['h_inflated:1'] = ['h_inflated:1', nowSec - 600, 'gemini-4-neon-high', 0, 0, 91800000, 0, 10, calCfg.deviceSlug];
+      const calSt = core.buildFullDashboardState(calCfg, calStore, { omitAppsScript: true, nowMs: nowSec * 1000 });
+      assert.strictEqual(calSt.buckets.geminiWeekly.poolAudit.isCumulativePolluted, true, 'Inflated cumulative baseline (>1.25x clean median) must be flagged polluted');
+      assert.strictEqual(calSt.buckets.geminiWeekly.poolAudit.safeCalibrateUsd, 2975, 'safeCalibrateUsd must redirect to cleanBenchmarkUsd ($2,975) instead of inflated $5,376');
+
+      // Mobile Telegram 3-line non-wrapping briefing check
+      const tgHtmlSample = core.formatTelegramBriefingHtml(calSt);
+      assert(tgHtmlSample.includes('成员占池明细') && !tgHtmlSample.includes('→') && !tgHtmlSample.includes('└'), 'Telegram briefing must use 2-3 line per-member mobile layout');
+      const tgBarLines = tgHtmlSample.split('\n').filter((l) => l.includes('█') || l.includes('░'));
+      assert(tgBarLines.length > 0 && tgBarLines.every((l) => !l.includes('（') && !l.includes('(')), 'Battery bar lines must NOT append parenthesized reset text on the same line (prevents mobile wrapping)');
+
+      // MCP sandboxed iframe safety: zero native window.confirm / window.alert / window.prompt in UI source & bundle
+      const appJsSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'app.js'), 'utf8');
+      const appHtmlBuilt = fs.readFileSync(path.join(REPO_ROOT, 'ui', 'app.html'), 'utf8');
+      assert(!/window\.(confirm|alert|prompt)\s*\(/.test(appJsSrc), 'src/app.js must NOT call window.confirm/alert/prompt inside sandboxed MCP iframe');
+      assert(!/window\.(confirm|alert|prompt)\s*\(/.test(appHtmlBuilt), 'ui/app.html must NOT contain window.confirm/alert/prompt');
+      assert(appJsSrc.includes('askAppConfirm(') && !appJsSrc.includes('临时开启旧版兼容') && !appJsSrc.includes('toggle-legacy-key'), 'src/app.js must use askAppConfirm modal and have zero legacy key toggle');
+
+      // Zero legacy shared-key member auth channel: non-admin request carrying only shared familyKey must be rejected
+      const legacySharedAttempt = await postGas({ action: 'get', key: 'fam_e2e_master', memberId: 'freshjoin@example.com' });
+      assert.strictEqual(legacySharedAttempt.ok, false, 'Legacy shared familyKey member request MUST be rejected');
+      assert.strictEqual(legacySharedAttempt.code, 'AUTH_FAILED');
+
+      // Cloud officialCodeHashes whitelist: re-publishing same version with a new codeHash must NOT false-alarm devices still reporting previous official codeHash
+      await postGas({
+        action: 'publish_ota',
+        adminKey: ownerPreCfg.adminKey,
+        key: 'fam_e2e_master',
+        otaRelease: { version: '5.2.2', sha256: 'a'.repeat(64), codeHash: 'hash_build_1_aaaaaaaa', bundleGzipBase64: 'H4sIAAAAAAAAA6tWKkktLlGyUlAqS8wpTtVRKi1OLYrPTFGyUjI0MlaqBQB7W7+LIwAAAA==', signatureBase64: 'c2lnMQ==' }
+      });
+      await postGas({
+        action: 'publish_ota',
+        adminKey: ownerPreCfg.adminKey,
+        key: 'fam_e2e_master',
+        otaRelease: { version: '5.2.2', sha256: 'b'.repeat(64), codeHash: 'hash_build_2_bbbbbbbb', bundleGzipBase64: 'H4sIAAAAAAAAA6tWKkktLlGyUlAqS8wpTtVRKi1OLYrPTFGyUjI0MlaqBQB7W7+LIwAAAA==', signatureBase64: 'c2lnMg==' }
+      });
+      const logsBeforeCheckin = ((await postGas({ action: 'get', adminKey: ownerPreCfg.adminKey, key: 'fam_e2e_master' })).auditLogs || []).length;
+      const fjTok = core.loadConfig(freshJoinDir).deviceToken;
+      const prevHashSync = await postGas({
+        action: 'heartbeat',
+        deviceToken: fjTok,
+        clientVersion: '5.2.2',
+        memberId: 'freshjoin@example.com',
+        deviceInfo: { deviceSlug: core.loadConfig(freshJoinDir).deviceSlug, hostname: 'FRESH-PC', platform: 'win32', codeHash: 'hash_build_1_aaaaaaaa', accountStatus: 'verified' }
+      });
+      assert.strictEqual(prevHashSync.ok, true);
+      const afterAdminView = await postGas({ action: 'get', adminKey: ownerPreCfg.adminKey, key: 'fam_e2e_master' });
+      assert.strictEqual((afterAdminView.auditLogs || []).length, logsBeforeCheckin, 'Previously published official codeHash on same version MUST NOT trigger code.tamper false alarm!');
+
+      // 23) Security & edge-case regressions:
+      // (a) payload._testOptions in handleDynamicAppAction MUST be ignored (blocks officialPublicKeyPemOverride / targetPluginRoot injection)
+      const attackerKeys = crypto.generateKeyPairSync('ed25519', {
+        publicKeyEncoding: { type: 'spki', format: 'pem' },
+        privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+      });
+      await core.syncAll(ownerDir, { action: 'roster_upsert', scanLocal: false, pollAgyCli: false, targetEmail: 'injectcheck@example.com', targetDisplayName: 'InjectCheck' });
+      const injTok = core.getFastDashboardState(ownerDir, { omitAppsScript: true }).roster.find((r) => r.email === 'injectcheck@example.com').pairingToken;
+      const injDir = path.join(tmpRoot, 'inject-test-member');
+      const injVictimRoot = path.join(tmpRoot, 'inject-victim-plugin');
+      fs.mkdirSync(injVictimRoot, { recursive: true });
+      const injStore0 = core.loadLocalStore(injDir);
+      injStore0.store.localEvents['h_should_purge:1'] = ['h_should_purge:1', nowSec - 5000, 'gemini-4-pro', 500, 0, 0, 0, 1, 'dev-inj'];
+      fs.writeFileSync(injStore0.storePath, JSON.stringify(injStore0.store), 'utf8');
+      await core.handleDynamicAppAction(
+        injDir,
+        'pair_carpool_token',
+        {
+          pairingToken: injTok,
+          _testOptions: {
+            preservePrePairingHistory: true,
+            officialPublicKeyPemOverride: attackerKeys.publicKey,
+            targetPluginRoot: injVictimRoot
+          }
+        },
+        { scanLocal: false, pollAgyCli: false }
+      );
+      assert.strictEqual(
+        Boolean(core.loadLocalStore(injDir).store.localEvents['h_should_purge:1']),
+        false,
+        'payload._testOptions MUST be completely ignored by handleDynamicAppAction'
+      );
+      assert.strictEqual(fs.readdirSync(injVictimRoot).length, 0, 'payload._testOptions.targetPluginRoot MUST never be honored');
+
+      // (b) Re-pairing within the SAME family group preserves post-join local history & deviceSlug (Item 04)
+      const fjOrigSlug = core.loadConfig(freshJoinDir).deviceSlug;
+      const fjStoreBefore = core.loadLocalStore(freshJoinDir);
+      fjStoreBefore.store.localEvents['h_same_grp_keep:1'] = ['h_same_grp_keep:1', nowSec - 5, 'gemini-4-pro', 300, 0, 0, 0, 1, fjOrigSlug];
+      fs.writeFileSync(fjStoreBefore.storePath, JSON.stringify(fjStoreBefore.store), 'utf8');
+      await core.syncAll(ownerDir, { action: 'roster_upsert', scanLocal: false, pollAgyCli: false, targetEmail: 'freshjoin@example.com', regenerateCode: true });
+      const sameGrpNewTok = core.getFastDashboardState(ownerDir, { omitAppsScript: true }).roster.find((r) => r.email === 'freshjoin@example.com').pairingToken;
+      const sameGrpRepair = await core.handleDynamicAppAction(
+        freshJoinDir,
+        'pair_carpool_token',
+        { pairingToken: sameGrpNewTok },
+        { scanLocal: false, pollAgyCli: false }
+      );
+      assert.strictEqual(sameGrpRepair.isError, false, sameGrpRepair.message);
+      assert.strictEqual(core.loadConfig(freshJoinDir).deviceSlug, fjOrigSlug, 'Same-group same-seat re-pair must preserve deviceSlug');
+      assert.strictEqual(Boolean(core.loadLocalStore(freshJoinDir).store.localEvents['h_same_grp_keep:1']), true, 'Same-group same-seat re-pair must NOT wipe post-join local history');
+      const fjCloudAfterSameRepair = (await postGas({ action: 'get', adminKey: ownerPreCfg.adminKey, key: 'fam_e2e_master' })).members['freshjoin@example.com'];
+      assert(
+        fjCloudAfterSameRepair && (fjCloudAfterSameRepair.events || []).some((e) => e[0] === 'h_same_grp_keep:1'),
+        'Same-group same-seat re-pair follow-up sync must upload preserved unsynced events to that same member'
+      );
+
+      // (b2) Re-pairing on a shared PC to a DIFFERENT member seat in the SAME family group MUST NOT upload Member A's unsynced events to Member B, and MUST assign a new deviceSlug
+      const fjUnsyncedStore = core.loadLocalStore(freshJoinDir);
+      fjUnsyncedStore.store.localEvents['h_memberA_unsynced:1'] = ['h_memberA_unsynced:1', nowSec - 2, 'gemini-4-pro', 99999, 0, 0, 0, 1, fjOrigSlug];
+      fs.writeFileSync(fjUnsyncedStore.storePath, JSON.stringify(fjUnsyncedStore.store), 'utf8');
+      await core.syncAll(ownerDir, { action: 'roster_upsert', scanLocal: false, pollAgyCli: false, targetEmail: 'injectcheck@example.com', regenerateCode: true });
+      const siblingTok = core.getFastDashboardState(ownerDir, { omitAppsScript: true }).roster.find((r) => r.email === 'injectcheck@example.com').pairingToken;
+      const seatSwitchAct = await core.handleDynamicAppAction(
+        freshJoinDir,
+        'pair_carpool_token',
+        { pairingToken: siblingTok },
+        { scanLocal: false, pollAgyCli: false }
+      );
+      assert.strictEqual(seatSwitchAct.isError, false, seatSwitchAct.message);
+      const siblingCfg = core.loadConfig(freshJoinDir);
+      assert.strictEqual(siblingCfg.memberEmail, 'injectcheck@example.com');
+      assert.notStrictEqual(siblingCfg.deviceSlug, fjOrigSlug, 'Same-group seat switch to another member MUST assign a distinct deviceSlug');
+      assert.strictEqual(Object.keys(core.loadLocalStore(freshJoinDir).store.localEvents).length, 0, 'Same-group seat switch to another member MUST purge previous member local history');
+      const siblingCloudMember = (await postGas({ action: 'get', adminKey: ownerPreCfg.adminKey, key: 'fam_e2e_master' })).members['injectcheck@example.com'];
+      assert.strictEqual(
+        ((siblingCloudMember && siblingCloudMember.events) || []).length,
+        0,
+        'Previous member unsynced events MUST NEVER be uploaded to the new member seat!'
+      );
+      assert.strictEqual(siblingCfg.pendingHistoryOwnerEmail, '', 'Normal seat switch must clear pendingHistoryOwnerEmail after purge');
+
+      // (b3) Crash / disk-full fault injection during same-group seat switch:
+      //      1) Handshake writes new member B credential, then usage-store.json write fails (ENOSPC) -> pairing throws, pendingHistoryOwnerEmail stays Member A;
+      //      2) Next sync while disk is still unwritable sends heartbeat ONLY (0 Member A events uploaded);
+      //      3) Once disk recovers writable, next sync auto-purges Member A local history and clears pendingHistoryOwnerEmail!
+      const crashProbeStore = core.loadLocalStore(freshJoinDir);
+      crashProbeStore.store.localEvents['h_crash_leak_probe:1'] = [
+        'h_crash_leak_probe:1',
+        nowSec - 1,
+        'gemini-4-pro',
+        88888,
+        0,
+        0,
+        0,
+        1,
+        siblingCfg.deviceSlug
+      ];
+      fs.writeFileSync(crashProbeStore.storePath, JSON.stringify(crashProbeStore.store), 'utf8');
+      await core.syncAll(ownerDir, {
+        action: 'roster_upsert',
+        scanLocal: false,
+        pollAgyCli: false,
+        targetEmail: 'freshjoin@example.com',
+        regenerateCode: true
+      });
+      const backToFjTok = core
+        .getFastDashboardState(ownerDir, { omitAppsScript: true })
+        .roster.find((r) => r.email === 'freshjoin@example.com').pairingToken;
+
+      const origWriteFileSync = fs.writeFileSync;
+      const targetStorePrefix = path.resolve(path.join(freshJoinDir, 'usage-store.json'));
+      const targetCfgPrefix = path.resolve(path.join(freshJoinDir, 'config.json'));
+      let blockFreshJoinStoreWrite = true;
+      let blockConfigClearPendingOwner = false;
+      fs.writeFileSync = function patchedWriteFileSync(fileArg, contentArg, ...rest) {
+        const resolvedArg = path.resolve(String(fileArg));
+        if (blockFreshJoinStoreWrite && resolvedArg.startsWith(targetStorePrefix)) {
+          const ioErr = new Error('ENOSPC: simulated disk full writing usage-store.json');
+          ioErr.code = 'ENOSPC';
+          throw ioErr;
+        }
+        if (
+          blockConfigClearPendingOwner &&
+          resolvedArg.startsWith(targetCfgPrefix) &&
+          typeof contentArg === 'string' &&
+          contentArg.includes('"pendingHistoryOwnerEmail": ""')
+        ) {
+          const cfgErr = new Error('ENOSPC: simulated disk full clearing pendingHistoryOwnerEmail in config.json');
+          cfgErr.code = 'ENOSPC';
+          throw cfgErr;
+        }
+        return origWriteFileSync.call(fs, fileArg, contentArg, ...rest);
+      };
+      try {
+        await assert.rejects(
+          () =>
+            core.handleDynamicAppAction(
+              freshJoinDir,
+              'pair_carpool_token',
+              { pairingToken: backToFjTok },
+              { scanLocal: false, pollAgyCli: false }
+            ),
+          /ENOSPC/
+        );
+        // Check 1: Credential belongs to new seat, unpurged event still on disk, AND pendingHistoryOwnerEmail records true owner ('injectcheck@example.com')!
+        const cfgAfterCrash = core.loadConfig(freshJoinDir);
+        assert.strictEqual(cfgAfterCrash.memberEmail, 'freshjoin@example.com');
+        assert.strictEqual(
+          cfgAfterCrash.pendingHistoryOwnerEmail,
+          'injectcheck@example.com',
+          'pendingHistoryOwnerEmail MUST record previous owner when store purge fails'
+        );
+        assert.strictEqual(
+          Boolean(core.loadLocalStore(freshJoinDir).store.localEvents['h_crash_leak_probe:1']),
+          true,
+          'Disk store still holds unpurged event while unwritable'
+        );
+
+        // Check 2: Subsequent sync while disk is STILL unwritable degrades to pure heartbeat and uploads 0 leaked events!
+        const degradedSync = await core.syncAll(freshJoinDir, { action: 'sync', scanLocal: false, pollAgyCli: false });
+        assert.strictEqual(degradedSync.syncError, '');
+        assert.strictEqual(
+          core.loadConfig(freshJoinDir).pendingHistoryOwnerEmail,
+          'injectcheck@example.com',
+          'pendingHistoryOwnerEmail must persist until purge actually writes to disk'
+        );
+        const fjCloudDuringOutage = (await postGas({ action: 'get', adminKey: ownerPreCfg.adminKey, key: 'fam_e2e_master' })).members['freshjoin@example.com'];
+        assert.strictEqual(
+          (fjCloudDuringOutage.events || []).some((e) => e[0] === 'h_crash_leak_probe:1'),
+          false,
+          'Unpurged previous-member event MUST NEVER be uploaded while pendingHistoryOwnerEmail differs from current member!'
+        );
+
+        // Check 3: Disk recovers writable -> next sync automatically completes purge and clears pendingHistoryOwnerEmail!
+        blockFreshJoinStoreWrite = false;
+        const healedSync = await core.syncAll(freshJoinDir, { action: 'sync', scanLocal: false, pollAgyCli: false });
+        assert.strictEqual(healedSync.syncError, '');
+        const cfgAfterHeal = core.loadConfig(freshJoinDir);
+        assert.strictEqual(cfgAfterHeal.pendingHistoryOwnerEmail, '', 'pendingHistoryOwnerEmail must auto-clear once disk purge succeeds');
+        assert.strictEqual(cfgAfterHeal.pendingSeatSwitchSalt, '');
+        assert.strictEqual(
+          Object.keys(core.loadLocalStore(freshJoinDir).store.localEvents).length,
+          0,
+          'Previous member localEvents must be purged on disk after recovery'
+        );
+        const fjCloudAfterHeal = (await postGas({ action: 'get', adminKey: ownerPreCfg.adminKey, key: 'fam_e2e_master' })).members['freshjoin@example.com'];
+        assert.strictEqual(
+          (fjCloudAfterHeal.events || []).some((e) => e[0] === 'h_crash_leak_probe:1'),
+          false,
+          'Leaked event must remain 0% uploaded after self-healing purge!'
+        );
+
+        // (b4) GPT-01 regression: A -> B store purge fails (ENOSPC), then disk recovers and user IMMEDIATELY re-pairs with B's 2nd pairing code (WITHOUT syncing first):
+        //      B on cloud MUST remain 0 tokens, and A's 9 unsynced local events MUST be purged!
+        const gpt01Store = core.loadLocalStore(freshJoinDir);
+        const fjSlugForA = core.loadConfig(freshJoinDir).deviceSlug;
+        for (let aIdx = 0; aIdx < 9; aIdx++) {
+          gpt01Store.store.localEvents['h_gpt01_a_' + aIdx + ':1'] = [
+            'h_gpt01_a_' + aIdx + ':1',
+            nowSec - 10 + aIdx,
+            'gemini-4-pro',
+            4444,
+            0,
+            0,
+            0,
+            1,
+            fjSlugForA
+          ];
+        }
+        origWriteFileSync.call(fs, gpt01Store.storePath, JSON.stringify(gpt01Store.store), 'utf8');
+        await core.syncAll(ownerDir, {
+          action: 'roster_upsert',
+          scanLocal: false,
+          pollAgyCli: false,
+          targetEmail: 'injectcheck@example.com',
+          regenerateCode: true
+        });
+        const bTok1 = core
+          .getFastDashboardState(ownerDir, { omitAppsScript: true })
+          .roster.find((r) => r.email === 'injectcheck@example.com').pairingToken;
+        blockFreshJoinStoreWrite = true;
+        await assert.rejects(
+          () =>
+            core.handleDynamicAppAction(
+              freshJoinDir,
+              'pair_carpool_token',
+              { pairingToken: bTok1 },
+              { scanLocal: false, pollAgyCli: false }
+            ),
+          /ENOSPC/
+        );
+        assert.strictEqual(core.loadConfig(freshJoinDir).memberEmail, 'injectcheck@example.com');
+        assert.strictEqual(core.loadConfig(freshJoinDir).pendingHistoryOwnerEmail, 'freshjoin@example.com');
+
+        // Disk recovers, user does NOT sync — directly re-pairs with B's brand-new 2nd pairing code!
+        blockFreshJoinStoreWrite = false;
+        await core.syncAll(ownerDir, {
+          action: 'roster_upsert',
+          scanLocal: false,
+          pollAgyCli: false,
+          targetEmail: 'injectcheck@example.com',
+          regenerateCode: true
+        });
+        const bTok2 = core
+          .getFastDashboardState(ownerDir, { omitAppsScript: true })
+          .roster.find((r) => r.email === 'injectcheck@example.com').pairingToken;
+        const directRePairB = await core.handleDynamicAppAction(
+          freshJoinDir,
+          'pair_carpool_token',
+          { pairingToken: bTok2 },
+          { scanLocal: false, pollAgyCli: false }
+        );
+        assert.strictEqual(directRePairB.isError, false, directRePairB.message);
+        assert.strictEqual(core.loadConfig(freshJoinDir).pendingHistoryOwnerEmail, '');
+        assert.strictEqual(
+          Object.keys(core.loadLocalStore(freshJoinDir).store.localEvents).length,
+          0,
+          'GPT-01: Re-pairing B again after disk recovery MUST still purge A local history!'
+        );
+        const bCloudAfterGpt01 = (await postGas({ action: 'get', adminKey: ownerPreCfg.adminKey, key: 'fam_e2e_master' })).members['injectcheck@example.com'];
+        assert.strictEqual(
+          ((bCloudAfterGpt01 && bCloudAfterGpt01.events) || []).length,
+          0,
+          'GPT-01: Member B on cloud MUST have 0 leaked events from Member A!'
+        );
+
+        // (b5) GPT-02 regression: Same-member re-pair (B -> B) fails writing config.json when clearing pendingHistoryOwnerEmail:
+        //      After restart / disk recovery, next sync MUST preserve B's own unsynced records (NOT purge them!) and upload them cleanly!
+        const bOwnStore = core.loadLocalStore(freshJoinDir);
+        const bOwnSlug = core.loadConfig(freshJoinDir).deviceSlug;
+        bOwnStore.store.localEvents['h_gpt02_own_keep:1'] = [
+          'h_gpt02_own_keep:1',
+          nowSec - 1,
+          'gemini-4-pro',
+          12345,
+          0,
+          0,
+          0,
+          1,
+          bOwnSlug
+        ];
+        origWriteFileSync.call(fs, bOwnStore.storePath, JSON.stringify(bOwnStore.store), 'utf8');
+        await core.syncAll(ownerDir, {
+          action: 'roster_upsert',
+          scanLocal: false,
+          pollAgyCli: false,
+          targetEmail: 'injectcheck@example.com',
+          regenerateCode: true
+        });
+        const bSameTok = core
+          .getFastDashboardState(ownerDir, { omitAppsScript: true })
+          .roster.find((r) => r.email === 'injectcheck@example.com').pairingToken;
+        blockConfigClearPendingOwner = true;
+        await assert.rejects(
+          () =>
+            core.handleDynamicAppAction(
+              freshJoinDir,
+              'pair_carpool_token',
+              { pairingToken: bSameTok },
+              { scanLocal: false, pollAgyCli: false }
+            ),
+          /ENOSPC/
+        );
+        assert.strictEqual(core.loadConfig(freshJoinDir).memberEmail, 'injectcheck@example.com');
+        assert.strictEqual(
+          core.loadConfig(freshJoinDir).pendingHistoryOwnerEmail,
+          'injectcheck@example.com',
+          'GPT-02: Failed flag-clear leaves pendingHistoryOwnerEmail equal to current member'
+        );
+
+        // Disk recovers (simulated restart) -> next sync sees pendingHistoryOwnerEmail === memberEmail, preserves B's records & uploads them!
+        blockConfigClearPendingOwner = false;
+        const bRecoveredSync = await core.syncAll(freshJoinDir, { action: 'sync', scanLocal: false, pollAgyCli: false });
+        assert.strictEqual(bRecoveredSync.syncError, '');
+        assert.strictEqual(core.loadConfig(freshJoinDir).pendingHistoryOwnerEmail, '');
+        assert.strictEqual(
+          Boolean(core.loadLocalStore(freshJoinDir).store.localEvents['h_gpt02_own_keep:1']),
+          true,
+          'GPT-02: Same member own unsynced history MUST NOT be deleted after flag-clear crash!'
+        );
+        const bCloudAfterGpt02 = (await postGas({ action: 'get', adminKey: ownerPreCfg.adminKey, key: 'fam_e2e_master' })).members['injectcheck@example.com'];
+        assert.strictEqual(
+          ((bCloudAfterGpt02 && bCloudAfterGpt02.events) || []).some((e) => e[0] === 'h_gpt02_own_keep:1' && Number(e[3]) === 12345),
+          true,
+          'GPT-02: Same member preserved records MUST be uploaded to cloud after recovery!'
+        );
+      } finally {
+        fs.writeFileSync = origWriteFileSync;
+      }
+
+      // (b6) Scenario 03a regression: Process exits AFTER pairPatch saved to config.json (inviteToken set, deviceToken='', memberEmail still A) BEFORE cloud responds on A -> B code:
+      //      Next background syncAll MUST treat identity as unconfirmed, complete 0-event handshake first, purge A's local events, and upload 0 of A's events to B!
+      //      Right now freshJoinDir is 'injectcheck@example.com'. Let's seed unsynced events under 'injectcheck@example.com' and write interrupted pairPatch for 'freshjoin@example.com'!
+      const midExitStoreA = core.loadLocalStore(freshJoinDir);
+      const slugBeforeMidExit = core.loadConfig(freshJoinDir).deviceSlug;
+      midExitStoreA.store.localEvents['h_midexit_a_unsynced:1'] = [
+        'h_midexit_a_unsynced:1',
+        nowSec - 1,
+        'gemini-4-pro',
+        77777,
+        0,
+        0,
+        0,
+        1,
+        slugBeforeMidExit
+      ];
+      fs.writeFileSync(midExitStoreA.storePath, JSON.stringify(midExitStoreA.store), 'utf8');
+      await core.syncAll(ownerDir, {
+        action: 'roster_upsert',
+        scanLocal: false,
+        pollAgyCli: false,
+        targetEmail: 'freshjoin@example.com',
+        regenerateCode: true
+      });
+      const decodedMidB = core.decodeCarpoolPairingToken(
+        core.getFastDashboardState(ownerDir, { omitAppsScript: true }).roster.find((r) => r.email === 'freshjoin@example.com').pairingToken
+      );
+      core.saveLocalConfig(freshJoinDir, {
+        isFromFamilyBundle: true,
+        onboardingRole: 'member',
+        adminKey: '',
+        syncMode: decodedMidB.syncMode,
+        endpointUrl: decodedMidB.endpointUrl,
+        sharedDir: decodedMidB.sharedDir,
+        familyKey: '',
+        deviceToken: '',
+        inviteToken: decodedMidB.inviteToken,
+        otaPublicKeyPem: decodedMidB.otaPublicKeyPem || '',
+        enrollCode: '',
+        previousMemberId: '',
+        pendingHistoryOwnerEmail: 'injectcheck@example.com',
+        pendingSeatSwitchPurge: false,
+        pendingSeatSwitchSalt: 'cd'.repeat(16)
+      });
+      // Verify local fast dashboard also refuses to show A's localEvents while inviteToken is unconfirmed
+      const preResumeFastSt = core.getFastDashboardState(freshJoinDir, { omitAppsScript: true });
+      assert.strictEqual(
+        (preResumeFastSt.buckets.geminiWeekly.members.find((m) => m.memberId === 'injectcheck@example.com') || { inputTokens: 0 }).inputTokens !== 77777 + 12345,
+        true,
+        'Unconfirmed invite state must NOT attribute unpurged localEvents in fast dashboard'
+      );
+      const midExitResumedB = await core.syncAll(freshJoinDir, { scanLocal: false, pollAgyCli: false });
+      assert.strictEqual(midExitResumedB.syncError, '');
+      const cfgAfterMidExitB = core.loadConfig(freshJoinDir);
+      assert.strictEqual(cfgAfterMidExitB.memberEmail, 'freshjoin@example.com');
+      assert(cfgAfterMidExitB.deviceToken && cfgAfterMidExitB.deviceToken.startsWith('dtok_'));
+      assert.strictEqual(cfgAfterMidExitB.pendingHistoryOwnerEmail, '');
+      assert.notStrictEqual(cfgAfterMidExitB.deviceSlug, slugBeforeMidExit, 'Interrupted A->B resume must assign distinct deviceSlug to B');
+      assert.strictEqual(
+        Object.keys(core.loadLocalStore(freshJoinDir).store.localEvents).length,
+        0,
+        'Scenario 03a: Interrupted A->B resume MUST purge A local history!'
+      );
+      const fjCloudAfter03a = (await postGas({ action: 'get', adminKey: ownerPreCfg.adminKey, key: 'fam_e2e_master' })).members['freshjoin@example.com'];
+      assert.strictEqual(
+        ((fjCloudAfter03a && fjCloudAfter03a.events) || []).some((e) => e[0] === 'h_midexit_a_unsynced:1'),
+        false,
+        'Scenario 03a: Interrupted A->B resume MUST NEVER upload A unsynced events to B!'
+      );
+
+      // (b7) Scenario 03b regression: Process exits AFTER pairPatch saved to config.json BEFORE cloud responds on SAME-MEMBER (B -> B) code:
+      //      Next background syncAll completes 0-event handshake, sees confirmed member matches pendingHistoryOwnerEmail, preserves unsynced events & uploads them!
+      const midExitSameStore = core.loadLocalStore(freshJoinDir);
+      const slugFor03b = core.loadConfig(freshJoinDir).deviceSlug;
+      midExitSameStore.store.localEvents['h_midexit_same_keep:1'] = [
+        'h_midexit_same_keep:1',
+        nowSec - 1,
+        'gemini-4-pro',
+        31415,
+        0,
+        0,
+        0,
+        1,
+        slugFor03b
+      ];
+      fs.writeFileSync(midExitSameStore.storePath, JSON.stringify(midExitSameStore.store), 'utf8');
+      await core.syncAll(ownerDir, {
+        action: 'roster_upsert',
+        scanLocal: false,
+        pollAgyCli: false,
+        targetEmail: 'freshjoin@example.com',
+        regenerateCode: true
+      });
+      const decodedMidSame = core.decodeCarpoolPairingToken(
+        core.getFastDashboardState(ownerDir, { omitAppsScript: true }).roster.find((r) => r.email === 'freshjoin@example.com').pairingToken
+      );
+      core.saveLocalConfig(freshJoinDir, {
+        isFromFamilyBundle: true,
+        onboardingRole: 'member',
+        adminKey: '',
+        syncMode: decodedMidSame.syncMode,
+        endpointUrl: decodedMidSame.endpointUrl,
+        sharedDir: decodedMidSame.sharedDir,
+        familyKey: '',
+        deviceToken: '',
+        inviteToken: decodedMidSame.inviteToken,
+        otaPublicKeyPem: decodedMidSame.otaPublicKeyPem || '',
+        enrollCode: '',
+        previousMemberId: '',
+        pendingHistoryOwnerEmail: 'freshjoin@example.com',
+        pendingSeatSwitchPurge: false,
+        pendingSeatSwitchSalt: 'ef'.repeat(16)
+      });
+      const midExitResumedSame = await core.syncAll(freshJoinDir, { scanLocal: false, pollAgyCli: false });
+      assert.strictEqual(midExitResumedSame.syncError, '');
+      assert.strictEqual(core.loadConfig(freshJoinDir).pendingHistoryOwnerEmail, '');
+      assert.strictEqual(core.loadConfig(freshJoinDir).deviceSlug, slugFor03b, 'Interrupted same-member resume must preserve deviceSlug');
+      assert.strictEqual(
+        Boolean(core.loadLocalStore(freshJoinDir).store.localEvents['h_midexit_same_keep:1']),
+        true,
+        'Scenario 03b: Interrupted same-member resume must preserve unsynced local events!'
+      );
+      const fjCloudAfter03b = (await postGas({ action: 'get', adminKey: ownerPreCfg.adminKey, key: 'fam_e2e_master' })).members['freshjoin@example.com'];
+      assert.strictEqual(
+        ((fjCloudAfter03b && fjCloudAfter03b.events) || []).some((e) => e[0] === 'h_midexit_same_keep:1' && Number(e[3]) === 31415),
+        true,
+        'Scenario 03b: Interrupted same-member resume must upload preserved events after confirming identity!'
+      );
+
+      // (c) purge_legacy_plain_backups confirmedFiles mandatory whitelist (Item 03)
+      const ownerBakRoot = path.join(path.dirname(path.resolve(ownerDir)), 'family-usage-admin-backup');
+      fs.mkdirSync(ownerBakRoot, { recursive: true });
+      fs.writeFileSync(path.join(ownerBakRoot, 'confirmed-a.backup.json'), '{"legacy":1}', 'utf8');
+      fs.writeFileSync(path.join(ownerBakRoot, 'unconfirmed-b.backup.json'), '{"legacy":2}', 'utf8');
+      await core.handleDynamicAppAction(ownerDir, 'purge_legacy_plain_backups', { confirmPurge: true });
+      assert.strictEqual(core.purgeLegacyPlainAdminBackups(ownerDir), 0, 'Direct call without confirmedFiles list must delete 0 files');
+      assert.strictEqual(fs.existsSync(path.join(ownerBakRoot, 'confirmed-a.backup.json')), true, 'Missing confirmedFiles in RPC payload must delete 0 files');
+      await core.handleDynamicAppAction(ownerDir, 'purge_legacy_plain_backups', {
+        confirmPurge: true,
+        confirmedFiles: ['confirmed-a.backup.json']
+      });
+      assert.strictEqual(fs.existsSync(path.join(ownerBakRoot, 'confirmed-a.backup.json')), false, 'Confirmed legacy backup must be erased');
+      assert.strictEqual(fs.existsSync(path.join(ownerBakRoot, 'unconfirmed-b.backup.json')), true, 'Unconfirmed legacy backup must NOT be deleted');
+
+      // (d) Setup scripts abort repair on failed signature, require mcp_config.json, & verify repairHooksJsonIfNeeded return object (Item 02)
+      const shInstTxt = fs.readFileSync(path.join(REPO_ROOT, 'setup', 'agy-setup.sh'), 'utf8');
+      assert(winInstTxt.includes('已中止修复') && shInstTxt.includes('已中止修复'), 'Both Windows and macOS/Linux repair flows must abort when signature check fails');
+      assert(
+        winInstTxt.includes('缺少 mcp_config.json') &&
+          winInstTxt.includes('if(!r||r.error)') &&
+          shInstTxt.includes('if(!r||r.error)'),
+        'Setup scripts must fail loudly when mcp_config.json is missing or repairHooksJsonIfNeeded returns an error'
+      );
     } finally {
       await new Promise((r) => srv.close(r));
     }
@@ -434,7 +1143,7 @@ async function runTests() {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 
-  console.log('✅ All 18 repository security, cryptographic & business self-tests passed (v' + core.CLIENT_VERSION + ')!');
+  console.log('✅ All 28 repository security, cryptographic & business self-tests passed (v' + core.CLIENT_VERSION + ')!');
 }
 
 runTests().catch((err) => {

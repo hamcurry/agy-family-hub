@@ -1,13 +1,22 @@
 {
   "name": "agy-family-hub",
-  "version": "5.2.0",
+  "version": "5.2.2",
   "private": true,
   "description": "agy-family-hub (AGY 家庭用量面板) — Antigravity plugin that tracks per-member usage of Google One family shared quota pools, synced via the group administrator's own Google Apps Script.",
   "license": "MIT",
+  "homepage": "https://github.com/hamcurry/agy-family-hub#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hamcurry/agy-family-hub.git"
+  },
+  "bugs": {
+    "url": "https://github.com/hamcurry/agy-family-hub/issues"
+  },
   "type": "commonjs",
   "scripts": {
     "build": "node scripts/build.cjs",
     "sign-release": "node scripts/sign-release.cjs",
+    "package": "node scripts/package.cjs",
     "test": "node test/repo-verify.cjs"
   },
   "devDependencies": {
