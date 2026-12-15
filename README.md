@@ -10,7 +10,7 @@ Antigravity 原生插件 · 免服务器 · **只需一行配对码，即可监�
 
 **简体中文** · [English](README.en.md) · [下载](https://github.com/hamcurry/agy-family-hub/releases) · [管理员指南](docs/ADMIN_GUIDE.md) · [功能清单](docs/FEATURES.md) · [更新日志](CHANGELOG.md)
 
-[![Version](https://img.shields.io/badge/version-5.2.2-3B82F6?style=flat-square&labelColor=black)](https://github.com/hamcurry/agy-family-hub/releases)
+[![Version](https://img.shields.io/badge/version-5.2.3-3B82F6?style=flat-square&labelColor=black)](https://github.com/hamcurry/agy-family-hub/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-10B981?style=flat-square&labelColor=black)](#-三步上手)
 [![Plugin](https://img.shields.io/badge/Antigravity-Native%20Plugin-8B5CF6?style=flat-square&labelColor=black)](#-为什么选它)
 [![Backend](https://img.shields.io/badge/backend-Google%20Drive-F59E0B?style=flat-square&labelColor=black)](docs/ADMIN_GUIDE.md)
@@ -68,15 +68,42 @@ Antigravity 原生插件 · 免服务器 · **只需一行配对码，即可监�
 > [!TIP]
 > macOS 提示「无法验证开发者」时，右键入口文件选「打开」；macOS 15 及以上到「系统设置 → 隐私与安全性」点「仍要打开」。
 
+<details>
+<summary>📸 图文引导：本地脚本一键安装 &amp; 在 Antigravity App 中找到插件面板</summary>
+<br/>
+<p align="center">
+  <img src="docs/screenshots/08-local-script-install.png" width="820" alt="第一步：本地脚本一键安装引导" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/09-agy-app-plugin-location.png" width="820" alt="第二步：在 Antigravity App 首页找到并打开插件面板" />
+</p>
+</details>
+
 ### 2️⃣ 管理员：创建家庭组
 
-1. 在侧边栏打开「AGY 家庭用量面板」，点「🛠️ 创建家庭组」→「📋 复制云端脚本」。
+1. 在侧边栏打开「AGY 家庭用量面板」，点「🛠️ 创建家庭组并配置 Google Drive →」→「📋 复制云端脚本」。
 2. 打开 [script.google.com](https://script.google.com/)，新建项目，粘贴并保存。
 3. 「部署 → 新建部署 → Web 应用」，执行身份选「我」，访问权限选「所有人」，复制网址。
 4. 回到面板粘贴网址和邮箱，点「💾 保存并创建家庭组」。
 5. 在「👥 成员」添加家人，「📋 复制配对码」发给他们。
 
 图文详解与 Telegram 推送配置见 [管理员指南](docs/ADMIN_GUIDE.md)。
+
+> [!TIP]
+> **建议管理员安装一次官方 `agy` CLI（普通成员无需安装）**：桌面版 App 本身不暴露官方总池余量，不装 CLI 也能正常统计每人 Token 与金额；在管理员任一电脑装一次官方 `agy` CLI 并运行 `agy` 登录同账号（之后无需开着终端），即可自动同步**官方精确剩余 `%`、重置倒计时与一键满池校准**：
+> - Windows (PowerShell)：`irm https://antigravity.google/cli/install.ps1 | iex`
+> - macOS / Linux：`curl -fsSL https://antigravity.google/cli/install.sh | bash`
+
+<details>
+<summary>📸 图文引导：5 分钟部署 Google Apps Script 云端 &amp; Telegram 桌面端简报实景</summary>
+<br/>
+<p align="center">
+  <img src="docs/screenshots/10-gas-cloud-script-guide.png" width="820" alt="家庭组管理员：Google Apps Script 云端脚本 5 分钟部署图解" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/11-telegram-desktop-push.png" width="820" alt="Telegram 桌面端家庭群额度简报与重置通知实景" />
+</p>
+</details>
 
 ### 3️⃣ 成员：一行配对码，完成
 
@@ -129,6 +156,7 @@ Antigravity 原生插件 · 免服务器 · **只需一行配对码，即可监�
 | `/family 7d` | 加看近 7 天每日用量 |
 | `/family sync` | 先同步再显示 |
 | `/family pair AGYCAR-...` | 用配对码加入家庭组 |
+| `/family audit` | 查看本机最近一次上传到云端的报文样本 |
 | `/family help` | 全部指令 |
 
 ## 🔐 工作原理与隐私
@@ -136,7 +164,7 @@ Antigravity 原生插件 · 免服务器 · **只需一行配对码，即可监�
 ```mermaid
 flowchart LR
   M["成员的 Antigravity"] -- "Token 计数 + 设备心跳" --> C["管理员的 Google Drive（免费 Apps Script）"]
-  A["管理员的 Antigravity"] -- "官方余量 + 管理" --> C
+  A["管理员的 Antigravity"] -- "Token 计数 + 官方余量 + 管理" --> C
 ```
 
 - **不挂反代**：插件只在本机读取会话日志里的 Token 数量，Antigravity 照常直连官方。
@@ -151,7 +179,7 @@ flowchart LR
 管理员顶栏出现「`vX.Y.Z 待更新`」时点确认，成员会自动跟进；也可以下载新安装包再选一次 **[1] 安装**。
 
 > [!IMPORTANT]
-> 从 `v5.2.0` 或更早版本升级时，管理员需要重新部署一次云端脚本（网址不变，成员无需重新配对），见 [管理员指南](docs/ADMIN_GUIDE.md#四日常维护)。
+> 从 `v5.2.2` 或更早版本升级时，管理员建议重新部署一次云端脚本（网址不变，成员无需重新配对），见 [管理员指南](docs/ADMIN_GUIDE.md#四日常维护)。
 
 ## ❓ 常见问题
 
@@ -159,6 +187,12 @@ flowchart LR
 <summary><b>管理员能看到我的聊天内容吗？</b></summary>
 <br/>
 看不到。聊天内容、代码和文件路径从不上传，仅上报 Token 数量、时间、模型名，以及用于识别席位的绑定邮箱和基础设备信息（详见 <a href="SECURITY.md">SECURITY.md</a>）。
+</details>
+
+<details>
+<summary><b>面板提示「CLI离线推算中」或设备显示离线是怎么回事？</b></summary>
+<br/>
+不影响每人 Token 与金额统计。桌面版 App 本身不读取官方总池剩余百分比，未装命令行时默认按已上报用量推算；建议管理员在自己任一电脑（主机或配对副机）按上方命令装一次官方 <code>agy</code> CLI 并登录同账号（或在「⚙️ 部署」开启已核验成员 CLI 辅助补采），即可自动同步官方真实剩余 <code>%</code> 与重置倒计时。设备在 30 分钟内有对话或后台心跳即显示在线。
 </details>
 
 <details>

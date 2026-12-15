@@ -4,7 +4,7 @@ description: >-
   查看和监控家庭组 Gemini 与 Claude/第三方 双独立共享额度池（5小时与每周）的成员 API 等效金额 ($)、有效 Token、占比、燃速预测、7天趋势与24h分布。
 ---
 
-# AGY 家庭用量面板技能 (`agy-family-hub` v5.2.2)
+# AGY 家庭用量面板技能 (`agy-family-hub` v5.2.3)
 
 ## 快捷零 Token 指令
 - 用户可直接发送 `/family`、`/family 7d`、`/family sync`、`/family pair AGYCAR-...` 或 `/family audit`（本地钩子即时返回）。

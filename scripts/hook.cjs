@@ -305,6 +305,9 @@ async function main() {
     const conversationId = payload.conversationId || '';
     ingestSingleTranscript(dataDir, transcriptPath, conversationId, payload);
 
+    if (eventName === 'PostInvocation') {
+      maybeSpawnDetachedBgSync(dataDir, false);
+    }
     if (eventName === 'Stop') {
       // Stop 钩子同样采用非阻塞后台派生，避免 8 秒钩子超时截断 OTA 下载包！
       maybeSpawnDetachedBgSync(dataDir, true);

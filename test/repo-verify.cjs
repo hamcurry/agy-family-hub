@@ -1136,6 +1136,342 @@ async function runTests() {
           shInstTxt.includes('if(!r||r.error)'),
         'Setup scripts must fail loudly when mcp_config.json is missing or repairHooksJsonIfNeeded returns an error'
       );
+
+      // (e) v5.2.3: Admin's 2nd computer paired via AGYCAR-... (isFromFamilyBundle=true, deviceToken, no adminKey)
+      //     MUST receive isQuotaAuthority=true & poll/upload official agy CLI quota, while regular members still get adminEmail='' & isQuotaAuthority=false!
+      const actualOwnerEmail = String(ownerPreCfg.memberEmail || 'owner@example.com').toLowerCase();
+      await core.syncAll(ownerDir, {
+        action: 'roster_upsert',
+        scanLocal: false,
+        pollAgyCli: false,
+        targetEmail: actualOwnerEmail,
+        regenerateCode: true
+      });
+      const adminSeatPairTok = core
+        .getFastDashboardState(ownerDir, { omitAppsScript: true })
+        .roster.find((r) => r.email === actualOwnerEmail).pairingToken;
+      assert(adminSeatPairTok && adminSeatPairTok.startsWith('AGYCAR-'), 'Admin seat must generate valid v2 pairing token for admin 2nd PC');
+
+      const adminSecondPcDir = path.join(tmpRoot, 'admin-second-pc');
+      const pairAdmin2Res = await core.handleDynamicAppAction(
+        adminSecondPcDir,
+        'pair_carpool_token',
+        { pairingToken: adminSeatPairTok },
+        { scanLocal: false, pollAgyCli: false }
+      );
+      assert.strictEqual(pairAdmin2Res.isError, false, pairAdmin2Res.message);
+      const admin2Cfg = core.loadConfig(adminSecondPcDir);
+      assert.strictEqual(admin2Cfg.isFromFamilyBundle, true);
+      assert.strictEqual(admin2Cfg.adminKey, '');
+      assert(admin2Cfg.deviceToken && admin2Cfg.deviceToken.startsWith('dtok_'));
+      const admin2Store = core.loadLocalStore(adminSecondPcDir).store;
+      assert.strictEqual(admin2Store.remoteCache.isQuotaAuthority, true, 'Admin 2nd paired PC must receive isQuotaAuthority=true');
+      const admin2AppStorage = path.join(adminSecondPcDir, 'mock-app-storage.json');
+      fs.writeFileSync(admin2AppStorage, JSON.stringify({ 'agy.auth.currentUserEmail': actualOwnerEmail }), 'utf8');
+      core.saveLocalConfig(adminSecondPcDir, {
+        customAccountMeta: { appStoragePath: admin2AppStorage, vscdbPath: '', cliSettingsPath: '' }
+      });
+
+      // Regular member must STILL have adminEmail hidden and isQuotaAuthority=false!
+      await core.syncAll(freshJoinDir, { scanLocal: false, pollAgyCli: false });
+      const fjRemoteCache = core.loadLocalStore(freshJoinDir).store.remoteCache;
+      assert.strictEqual(fjRemoteCache.isQuotaAuthority, false, 'Regular member must receive isQuotaAuthority=false');
+      assert.strictEqual(fjRemoteCache.adminEmail, '', 'Regular member must still have adminEmail redacted');
+
+      let admin2CliPollCalls = 0;
+      const g5ResetFutureMs = Date.now() + 3 * 3600 * 1000;
+      const gwResetFutureMs = Date.now() + 5 * 86400 * 1000;
+      await core.syncAll(adminSecondPcDir, {
+        scanLocal: false,
+        pollAgyCli: true,
+        forceAgyPoll: true,
+        _testPollAgyFn: async () => {
+          admin2CliPollCalls++;
+          return {
+            available: true,
+            parsed: true,
+            observedAtMs: Date.now(),
+            gemini5h: { id: 'gemini-5h', label: 'gemini-5h', remainingPct: 77.5, usedPct: 22.5, resetMs: g5ResetFutureMs },
+            geminiWeekly: { id: 'gemini-weekly', label: 'gemini-weekly', remainingPct: 61.2, usedPct: 38.8, resetMs: gwResetFutureMs },
+            p35h: null,
+            p3Weekly: null,
+            buckets: [
+              { id: 'gemini-5h', label: 'gemini-5h', remainingPct: 77.5, usedPct: 22.5, resetMs: g5ResetFutureMs },
+              { id: 'gemini-weekly', label: 'gemini-weekly', remainingPct: 61.2, usedPct: 38.8, resetMs: gwResetFutureMs }
+            ]
+          };
+        }
+      });
+      assert.strictEqual(admin2CliPollCalls, 1, 'Admin 2nd paired PC must actively poll agy CLI');
+      await core.syncAll(ownerDir, { scanLocal: false, pollAgyCli: false });
+      const ownerStateAfterAdmin2Cli = core.getFastDashboardState(ownerDir, { omitAppsScript: true });
+      assert.strictEqual(
+        ownerStateAfterAdmin2Cli.buckets.gemini5h.poolAudit.officialRemainingPct,
+        77.5,
+        'Official 5h remaining % uploaded by admin 2nd paired PC must sync to entire family group!'
+      );
+      assert.strictEqual(ownerStateAfterAdmin2Cli.buckets.gemini5h.poolAudit.isOfflineEstimated, false);
+
+      // (f) v5.2.3: allowMemberCliQuotaFallback (default false -> strict block; true -> verified member fallback ONLY when admin CLI >15m stale)
+      let memberCliCallsWhenDisabled = 0;
+      await core.syncAll(freshJoinDir, {
+        scanLocal: false,
+        pollAgyCli: true,
+        forceAgyPoll: true,
+        _testPollAgyFn: async () => {
+          memberCliCallsWhenDisabled++;
+          return { available: true, parsed: true, observedAtMs: Date.now(), buckets: [] };
+        }
+      });
+      assert.strictEqual(memberCliCallsWhenDisabled, 0, 'Regular member must NOT poll agy CLI when allowMemberCliQuotaFallback is false');
+
+      // Enable allowMemberCliQuotaFallback from admin deploy settings
+      const enableFallbackRes = await core.handleDynamicAppAction(ownerDir, 'save_deploy_settings', {
+        allowMemberCliQuotaFallback: true
+      });
+      assert.strictEqual(enableFallbackRes.isError, false, enableFallbackRes.message);
+      assert.strictEqual(enableFallbackRes.state.policy.allowMemberCliQuotaFallback, true);
+
+      // Sync member so it receives allowMemberCliQuotaFallback=true AND fresh (<15m) admin officialQuota
+      await core.syncAll(freshJoinDir, { scanLocal: false, pollAgyCli: false });
+      let memberCliCallsWhileAdminFresh = 0;
+      await core.syncAll(freshJoinDir, {
+        scanLocal: false,
+        pollAgyCli: true,
+        forceAgyPoll: true,
+        _testPollAgyFn: async () => {
+          memberCliCallsWhileAdminFresh++;
+          return { available: true, parsed: true, observedAtMs: Date.now(), buckets: [] };
+        }
+      });
+      assert.strictEqual(memberCliCallsWhileAdminFresh, 0, 'Member fallback must NOT poll while admin CLI snapshot is <15m fresh');
+
+      // Simulate admin's officialQuota aging past 20 minutes on both cloud (via admin sync) and member
+      const staleIso = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+      const staleAnchors = Object.assign({}, core.loadConfig(ownerDir).anchors, {
+        officialQuota: {
+          capturedAt: staleIso,
+          capturedBy: 'admin',
+          authorityTier: 'admin',
+          buckets: [
+            { id: 'gemini-5h', label: 'gemini-5h', remainingPct: 77.5, usedPct: 22.5, resetMs: g5ResetFutureMs }
+          ]
+        }
+      });
+      await core.syncAll(ownerDir, { scanLocal: false, pollAgyCli: false, anchors: staleAnchors });
+      // Bind verified account metadata on freshJoinDir so accountStatus === 'verified'
+      const fjAppStorage = path.join(freshJoinDir, 'mock-app-storage.json');
+      // First verify mismatch (non-family personal account) is STRICTLY blocked even when admin snapshot is stale!
+      fs.writeFileSync(fjAppStorage, JSON.stringify({ 'agy.auth.currentUserEmail': 'personal-other@gmail.com' }), 'utf8');
+      core.saveLocalConfig(freshJoinDir, {
+        customAccountMeta: { appStoragePath: fjAppStorage, vscdbPath: '', cliSettingsPath: '' }
+      });
+      let mismatchFallbackCalls = 0;
+      await core.syncAll(freshJoinDir, {
+        scanLocal: false,
+        pollAgyCli: true,
+        forceAgyPoll: true,
+        _testPollAgyFn: async () => {
+          mismatchFallbackCalls++;
+          return { available: true, parsed: true, observedAtMs: Date.now(), buckets: [] };
+        }
+      });
+      assert.strictEqual(mismatchFallbackCalls, 0, 'Non-family switched account MUST NEVER poll fallback CLI!');
+
+      // Now sign in with verified family group email ('freshjoin@example.com')
+      fs.writeFileSync(fjAppStorage, JSON.stringify({ 'agy.auth.currentUserEmail': 'freshjoin@example.com' }), 'utf8');
+      await core.syncAll(freshJoinDir, { scanLocal: false, pollAgyCli: false });
+
+      let memberFallbackPollCalls = 0;
+      await core.syncAll(freshJoinDir, {
+        scanLocal: false,
+        pollAgyCli: true,
+        forceAgyPoll: true,
+        _testPollAgyFn: async () => {
+          memberFallbackPollCalls++;
+          return {
+            available: true,
+            parsed: true,
+            observedAtMs: Date.now(),
+            gemini5h: { id: 'gemini-5h', label: 'gemini-5h', remainingPct: 64.2, usedPct: 35.8, resetMs: g5ResetFutureMs },
+            geminiWeekly: { id: 'gemini-weekly', label: 'gemini-weekly', remainingPct: 55.0, usedPct: 45.0, resetMs: gwResetFutureMs },
+            p35h: null,
+            p3Weekly: null,
+            buckets: [
+              { id: 'gemini-5h', label: 'gemini-5h', remainingPct: 64.2, usedPct: 35.8, resetMs: g5ResetFutureMs },
+              { id: 'gemini-weekly', label: 'gemini-weekly', remainingPct: 55.0, usedPct: 45.0, resetMs: gwResetFutureMs }
+            ]
+          };
+        }
+      });
+      assert.strictEqual(memberFallbackPollCalls, 1, 'Verified member fallback MUST poll agy CLI once admin snapshot is >15m stale');
+      await core.syncAll(ownerDir, { scanLocal: false, pollAgyCli: false });
+      const ownerStateAfterFallback = core.getFastDashboardState(ownerDir, { omitAppsScript: true });
+      assert.strictEqual(
+        ownerStateAfterFallback.buckets.gemini5h.poolAudit.officialRemainingPct,
+        64.2,
+        'Verified member fallback CLI reading must update family group official remaining % when admin has no fresh CLI!'
+      );
+
+      // (g) v5.2.3: Full UI render smoke test across all 5 drawers & modals (prevents any ReferenceError like undeclared local vars in drawer templates)
+      const esbuild = require('esbuild');
+      const uiShimPath = path.join(tmpRoot, 'mcp-ext-apps-shim.js');
+      fs.writeFileSync(
+        uiShimPath,
+        [
+          'export class App {',
+          '  constructor() { globalThis.__LAST_APP__ = this; }',
+          '  async connect() {}',
+          '  getHostContext() { return { theme: "dark" }; }',
+          '  async callServerTool() { return { structuredContent: { state: globalThis.__UI_TEST_STATE__ } }; }',
+          '}',
+          'export function applyDocumentTheme() {}',
+          'export function applyHostStyleVariables() {}'
+        ].join('\n'),
+        'utf8'
+      );
+      const uiBundle = await esbuild.build({
+        entryPoints: [path.join(REPO_ROOT, 'src', 'app.js')],
+        bundle: true,
+        format: 'iife',
+        platform: 'browser',
+        target: ['es2020'],
+        alias: { '@modelcontextprotocol/ext-apps': uiShimPath },
+        write: false
+      });
+      const rootEl = { innerHTML: '' };
+      const clickListeners = [];
+      const uiSandbox = {
+        console,
+        setTimeout: () => 1,
+        clearTimeout: () => {},
+        setInterval: () => 1,
+        clearInterval: () => {},
+        Promise,
+        Date,
+        Math,
+        JSON,
+        Number,
+        String,
+        Boolean,
+        Array,
+        Object,
+        RegExp,
+        Error,
+        encodeURIComponent,
+        navigator: { clipboard: { writeText: async () => {} } },
+        window: {},
+        document: {
+          documentElement: { style: { setProperty: () => {} }, setAttribute: () => {} },
+          getElementById: (id) => (id === 'app' ? rootEl : null),
+          querySelector: () => null,
+          addEventListener: (ev, fn) => {
+            if (ev === 'click') clickListeners.push(fn);
+          }
+        },
+        __UI_TEST_STATE__: ownerStateAfterFallback
+      };
+      uiSandbox.window = uiSandbox;
+      uiSandbox.globalThis = uiSandbox;
+      vm.createContext(uiSandbox);
+      vm.runInContext(uiBundle.outputFiles[0].text, uiSandbox);
+      assert(uiSandbox.__LAST_APP__ && typeof uiSandbox.__LAST_APP__.ontoolresult === 'function', 'UI App instance must register ontoolresult');
+      uiSandbox.__LAST_APP__.ontoolresult({ structuredContent: { state: ownerStateAfterFallback } });
+      assert(rootEl.innerHTML.includes('AGY 家庭用量面板'), 'Main dashboard must render without error');
+
+      const fireUiAction = async (actionAttr, extraAttrs = {}) => {
+        const fakeBtn = {
+          getAttribute: (k) => (k === 'data-action' ? actionAttr : extraAttrs[k] || null),
+          closest: (sel) => (sel === '[data-action]' ? fakeBtn : null)
+        };
+        for (const fn of clickListeners) {
+          await fn({ target: fakeBtn, preventDefault: () => {}, stopPropagation: () => {} });
+        }
+      };
+
+      for (const [drawerName, expectedMarker] of [
+        ['roster', '家庭组 6 人花名册'],
+        ['trends', '全组汇总'],
+        ['audit', '用量对账与完整性核查中心'],
+        ['guard', 'Telegram 机器人简报'],
+        ['deploy', '允许已核验家庭号成员的']
+      ]) {
+        await fireUiAction('nav-drawer', { 'data-drawer': drawerName });
+        assert(
+          rootEl.innerHTML.includes(expectedMarker),
+          `Drawer "${drawerName}" failed to render expected marker "${expectedMarker}"`
+        );
+      }
+      await fireUiAction('open-export-recovery-modal');
+      assert(rootEl.innerHTML.includes('AGYADM2'), 'Export admin recovery modal must render');
+      await fireUiAction('close-export-recovery-modal');
+      await fireUiAction('leave-family-group-admin');
+      assert(rootEl.innerHTML.includes('断开/重置管理员设备'), 'Admin leave modal must render');
+      await fireUiAction('close-admin-leave-modal');
+
+      // (h) v5.2.3: >48h 15-minute bucket compaction (b15_) at non-aligned cycle activation boundary MUST NOT drop first-15m events or trigger false zero-report!
+      const b15BoundaryDir = path.join(tmpRoot, 'b15-cycle-boundary');
+      const cycleStartSec = Math.floor((Math.floor(Date.now() / 1000) - 54 * 3600) / 900) * 900 + 167; // e.g. :02:47 inside a 15m slot (:00:00..:15:00)
+      const cycleResetMs = (cycleStartSec + 7 * 86400) * 1000;
+      const b15Cfg = core.saveLocalConfig(b15BoundaryDir, {
+        adminKey: 'adm_b15_test_123456',
+        memberEmail: 'owner@example.com',
+        anchors: {
+          source: 'agy_cli',
+          p3WeeklyResetMs: cycleResetMs,
+          officialQuota: {
+            capturedAt: new Date().toISOString(),
+            capturedBy: 'owner',
+            authorityTier: 'admin',
+            buckets: [{ id: '3p-weekly', label: '3p-weekly', remainingPct: 80.0, usedPct: 20.0, resetMs: cycleResetMs }]
+          }
+        },
+        policy: Object.assign(core.defaultPolicy(), {
+          p3WeeklyPool100Usd: 50,
+          calibratedBuckets: { '3p-weekly': true },
+          lockedBaselines: { '3p-weekly': true }
+        })
+      });
+      const b15Store = {
+        version: 4,
+        usingHmacIds: true,
+        localEvents: {},
+        syncedEventSigs: {},
+        // Pre-seed a stale false-positive ghostIncidentHistory inside the active cycle to verify auto-healing
+        ghostIncidentHistory: [
+          {
+            fromIso: new Date((cycleStartSec + 240) * 1000).toISOString(),
+            toIso: new Date((cycleStartSec + 840) * 1000).toISOString(),
+            officialDropPct: 8.7,
+            pluginUsdText: '$0.00',
+            onlineIdleMembers: ['owner@example.com'],
+            bucketId: '3p-weekly',
+            label: 'Claude 每周共享池'
+          }
+        ],
+        quotaHistory: [
+          { tsMs: (cycleStartSec + 240) * 1000, buckets: { '3p-weekly': { usedPct: 10.0, remainingPct: 90.0, resetMs: cycleResetMs } } },
+          { tsMs: (cycleStartSec + 840) * 1000, buckets: { '3p-weekly': { usedPct: 20.0, remainingPct: 80.0, resetMs: cycleResetMs } } }
+        ],
+        remoteCache: {
+          isAdmin: true,
+          roster: { 'owner@example.com': { email: 'owner@example.com', displayName: 'Owner', role: 'admin', active: true } },
+          members: {
+            'owner@example.com': {
+              memberId: 'owner@example.com',
+              memberEmail: 'owner@example.com',
+              emailConfirmed: true,
+              devices: { d1: { deviceSlug: 'd1', hostname: 'PC', lastSeenAt: new Date().toISOString(), revoked: false } },
+              // Event at cycleStartSec + 300 (:07:47, >48h old) -> compacts into b15_<slotSec> where slotSec < cycleStartSec!
+              events: [['h_b15_1:1', cycleStartSec + 300, 'claude-opus-5-5-high', 500000, 0, 400000, 0, 5, 'd1']]
+            }
+          }
+        }
+      };
+      const b15State = core.buildFullDashboardState(b15Cfg, b15Store, { omitAppsScript: true });
+      assert.strictEqual(b15State.buckets.p3Weekly.totals.invocations, 5, '>48h compacted b15_ events inside first 15m of cycle MUST NOT be dropped');
+      assert.strictEqual(b15State.buckets.p3Weekly.poolAudit.hasGhostAlert, false, '>48h compacted b15_ bucket MUST match 10-minute quotaHistory interval without false ghost alert');
+      assert.strictEqual(b15State.antiCheat.suspectRanking.length, 0, 'Active-cycle resolved ghostIncidentHistory false positive MUST auto-clear from suspectRanking');
     } finally {
       await new Promise((r) => srv.close(r));
     }
@@ -1143,7 +1479,7 @@ async function runTests() {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 
-  console.log('✅ All 28 repository security, cryptographic & business self-tests passed (v' + core.CLIENT_VERSION + ')!');
+  console.log('✅ All 32 repository security, cryptographic, UI & business self-tests passed (v' + core.CLIENT_VERSION + ')!');
 }
 
 runTests().catch((err) => {

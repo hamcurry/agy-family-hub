@@ -25,7 +25,7 @@ async function buildAll() {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AGY 家庭用量面板 v5.2.2</title>
+  <title>AGY 家庭用量面板 v5.2.3</title>
   <style>
     :root {
       --bg-0: var(--color-background-primary, #0d1017);

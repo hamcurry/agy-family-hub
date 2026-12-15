@@ -9,7 +9,7 @@ labels: bug
 
 **插件版本**（面板左上角显示）：
 
-**操作系统**：Windows / macOS / Linux（如使用安装包，请注明文件名，例如 `AGY-Family-Hub-v5.2.2-Windows.zip`）
+**操作系统**：Windows / macOS / Linux（如使用安装包，请注明文件名，例如 `AGY-Family-Hub-v5.2.3-Windows.zip`）
 
 **使用方式**：桌面端 / IDE / `agy` CLI
 

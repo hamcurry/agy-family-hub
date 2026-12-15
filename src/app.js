@@ -40,7 +40,7 @@ let uiState = {
   toast: null
 };
 
-const app = new App({ name: 'AgyFamilyHub', version: '5.2.2' }, {});
+const app = new App({ name: 'AgyFamilyHub', version: '5.2.3' }, {});
 
 function cmpVer(vA, vB) {
   const a = String(vA || '0.0.0').split('.').map((x) => parseInt(x, 10) || 0);
@@ -1318,6 +1318,7 @@ function renderGuardDrawer() {
 function renderDeployDrawer() {
   if (uiState.activeDrawer !== 'deploy' || !state) return '';
   const sync = state.sync || {};
+  const p = state.policy || {};
   const isAdmin = Boolean(state.self && state.self.isAdmin);
   // 已接入家庭组的普通成员不展示部署设置页（仅管理员可见）
   if (!isAdmin && sync.configured) return '';
@@ -1363,23 +1364,45 @@ function renderDeployDrawer() {
             : ''
         }
       </div>
+      ${
+        isAdmin
+          ? `<label class="switch-row" style="margin-top:8px;">
+              <input type="checkbox" id="inp-allow-member-cli" ${p.allowMemberCliQuotaFallback ? 'checked' : ''} />
+              <span><b>允许已核验家庭号成员的 <code>agy</code> CLI 辅助补采官方余量</b> <span class="muted">（仅当管理员电脑超 15 分钟无 CLI 读数时生效）</span></span>
+            </label>`
+          : ''
+      }
+      ${
+        isAdmin && (!state.self || !state.self.agyCliStatus || !state.self.agyCliStatus.available)
+          ? `<div class="muted" style="margin-top:6px;padding:7px 9px;border-radius:8px;background:rgba(59,130,246,0.07);border:1px solid rgba(59,130,246,0.2);font-size:11.5px;line-height:1.55;">
+              💡 <b>建议管理员安装一次官方 <code>agy</code> CLI（普通成员无需安装）：</b>桌面版 App 默认不含命令行（不装也可正常统计每人 Token 与金额）。在管理员任一电脑终端执行下方官方命令并运行一次 <code>agy</code> 登录同账号，即可后台自动同步官方精确剩余 <code>%</code> 与重置倒计时：<br/>
+              · Windows PowerShell：<code>irm https://antigravity.google/cli/install.ps1 | iex</code><br/>
+              · macOS / Linux：<code>curl -fsSL https://antigravity.google/cli/install.sh | bash</code>
+            </div>`
+          : ''
+      }
       <div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <button class="btn btn-primary btn-xs" data-action="save-sync" ${uiState.busy ? 'disabled' : ''}>${
           !sync.configured ? '💾 保存并创建家庭组' : '💾 保存配置'
         }</button>
         <button class="btn btn-xs ${
-          sync.configured && Number(sync.serverVersion || 0) > 0 && Number(sync.serverVersion || 0) < 5.2
+          sync.configured && Number(sync.serverVersion || 0) > 0 && Number(sync.serverVersion || 0) < 5.23
             ? 'btn-warn-outline'
             : ''
-        }" data-action="copy-gas">📋 复制云端脚本 (v5.2 预绑定加固版)</button>
+        }" data-action="copy-gas">📋 复制云端脚本 (v5.23 预绑定加固版)</button>
         <button class="btn btn-xs btn-link" data-action="open-gas-site">script.google.com ↗</button>
         ${
-          sync.configured && Number(sync.serverVersion || 0) > 0 && Number(sync.serverVersion || 0) < 5.2
+          sync.configured && Number(sync.serverVersion || 0) > 0 && Number(sync.serverVersion || 0) < 5.23
             ? `<span class="mini-tag tag-warn">云端当前 v${escapeHtml(
                 sync.serverVersion
-              )} · 请粘贴更新至 v5.2 启用强制预绑定与属性分片加固</span>`
-            : sync.configured && Number(sync.serverVersion || 0) >= 5.2
-            ? '<span class="mini-tag tag-ok">✓ 云端 v5.2 已生效</span>'
+              )} · 建议粘贴更新至 v5.23 启用管理员副机与辅助 CLI 余量同步</span>`
+            : sync.configured && Number(sync.serverVersion || 0) >= 5.23
+            ? '<span class="mini-tag tag-ok">✓ 云端 v5.23 已生效</span>'
+            : ''
+        }
+        ${
+          isAdmin && state.self && state.self.agyCliStatus && state.self.agyCliStatus.available
+            ? '<span class="mini-tag tag-ok">✓ 本机 agy CLI 已就绪</span>'
             : ''
         }
       </div>
@@ -1705,7 +1728,7 @@ function render() {
     ${renderAdminLeaveModal()}
     <header class="topbar">
       <div class="topbar-left">
-        <div class="brand">AGY 家庭用量面板 <span class="ver">v${escapeHtml(state.clientVersion || '5.2.2')}</span></div>
+        <div class="brand">AGY 家庭用量面板 <span class="ver">v${escapeHtml(state.clientVersion || '5.2.3')}</span></div>
         ${saasUpdateBtnHtml}
         ${identBtnHtml}
         ${syncDotHtml}
@@ -1845,7 +1868,7 @@ document.addEventListener('click', async (ev) => {
     if (state?.self?.adminKeyPreview) copyTextSafe(state.self.adminKeyPreview);
   } else if (action === 'fill-cur-ver') {
     const inp = document.getElementById('g-min-ver');
-    if (inp) inp.value = btn.getAttribute('data-ver') || '5.2.2';
+    if (inp) inp.value = btn.getAttribute('data-ver') || '5.2.3';
   } else if (action === 'calib-pool-baseline') {
     const bucketId = btn.getAttribute('data-bucket') || 'all';
     await callTool('app_calibrate_pool_baselines', { bucketId });
@@ -2178,6 +2201,7 @@ document.addEventListener('click', async (ev) => {
     const ownerEmailEl = document.getElementById('inp-owner-email');
     const upstreamEl = document.getElementById('inp-upstream-repo');
     const bootSecretEl = document.getElementById('inp-bootstrap-secret');
+    const allowMemberCliEl = document.getElementById('inp-allow-member-cli');
     if (state?.self?.isAdmin && !state?.sync?.configured && !endpointUrl) {
       document.getElementById('inp-endpoint')?.focus();
       return showToast('请先粘贴部署好的 Google Apps Script Web 应用网址', 'error');
@@ -2199,6 +2223,9 @@ document.addEventListener('click', async (ev) => {
     }
     if (bootSecretEl && bootSecretEl.value.trim()) {
       payload.bootstrapSecret = bootSecretEl.value.trim();
+    }
+    if (allowMemberCliEl) {
+      payload.allowMemberCliQuotaFallback = Boolean(allowMemberCliEl.checked);
     }
     await callTool('app_dispatch_action', {
       actionName: 'save_deploy_settings',

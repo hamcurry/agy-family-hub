@@ -10,7 +10,7 @@ Native Antigravity plugin · No server · **Track a member's usage with just one
 
 [简体中文](README.md) · **English** · [Download](https://github.com/hamcurry/agy-family-hub/releases) · [Admin guide](docs/ADMIN_GUIDE.md) · [Features](docs/FEATURES.md) · [Changelog](CHANGELOG.md)
 
-[![Version](https://img.shields.io/badge/version-5.2.2-3B82F6?style=flat-square&labelColor=black)](https://github.com/hamcurry/agy-family-hub/releases)
+[![Version](https://img.shields.io/badge/version-5.2.3-3B82F6?style=flat-square&labelColor=black)](https://github.com/hamcurry/agy-family-hub/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-10B981?style=flat-square&labelColor=black)](#-get-started-in-3-steps)
 [![Plugin](https://img.shields.io/badge/Antigravity-Native%20Plugin-8B5CF6?style=flat-square&labelColor=black)](#-why-agy-family-hub)
 [![Backend](https://img.shields.io/badge/backend-Google%20Drive-F59E0B?style=flat-square&labelColor=black)](docs/ADMIN_GUIDE.md)
@@ -84,7 +84,7 @@ Download the package from [Releases](https://github.com/hamcurry/agy-family-hub/
 
 ### 2️⃣ Admin: create the family group
 
-1. Open "AGY 家庭用量面板" (AGY Family Usage Panel) in the sidebar, click "🛠️ 创建家庭组" (Create family group) → "📋 复制云端脚本" (Copy cloud script).
+1. Open "AGY 家庭用量面板" (AGY Family Usage Panel) in the sidebar, click "🛠️ 创建家庭组并配置 Google Drive →" (Create family group and configure Google Drive) → "📋 复制云端脚本" (Copy cloud script).
 2. Open [script.google.com](https://script.google.com/), create a new project, paste and save.
 3. "Deploy → New deployment → Web app", set "Execute as" to "Me" and "Who has access" to "Anyone", then copy the URL.
 4. Back in the panel, paste the URL and your email, then click "💾 保存并创建家庭组" (Save and create).
@@ -92,11 +92,19 @@ Download the package from [Releases](https://github.com/hamcurry/agy-family-hub/
 
 Detailed guide with Telegram setup (Chinese): [docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md).
 
+> [!TIP]
+> **Recommended for the admin: install the official `agy` CLI once (members don't need it)**: Per-member token and `$` tracking works without any CLI, because it reads local session logs. Installing the official `agy` CLI and running `agy` to sign in once on any admin machine (no need to keep a terminal open afterwards) unlocks **live official remaining `%`, exact reset countdowns, and one-click pool calibration**:
+> - Windows (PowerShell): `irm https://antigravity.google/cli/install.ps1 | iex`
+> - macOS / Linux: `curl -fsSL https://antigravity.google/cli/install.sh | bash`
+
 <details>
-<summary>📸 Visual guide: deploying the Google Apps Script in 5 minutes</summary>
+<summary>📸 Visual guide: deploying the Google Apps Script &amp; Telegram Desktop briefing preview</summary>
 <br/>
 <p align="center">
   <img src="docs/screenshots/10-gas-cloud-script-guide.png" width="820" alt="Google Apps Script deployment guide" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/11-telegram-desktop-push.png" width="820" alt="Telegram Desktop family quota briefing" />
 </p>
 </details>
 
@@ -151,6 +159,7 @@ Type these in the Antigravity chat. They're answered locally and **use no tokens
 | `/family 7d` | Adds daily usage for the last 7 days |
 | `/family sync` | Sync first, then show |
 | `/family pair AGYCAR-...` | Join the family group with a pairing code |
+| `/family audit` | Inspect the latest payload sent to the cloud |
 | `/family help` | All commands |
 
 ## 🔐 How it works & privacy
@@ -158,7 +167,7 @@ Type these in the Antigravity chat. They're answered locally and **use no tokens
 ```mermaid
 flowchart LR
   M["Member's Antigravity"] -- "token counts + heartbeat" --> C["Admin's Google Drive (free Apps Script)"]
-  A["Admin's Antigravity"] -- "official quota + management" --> C
+  A["Admin's Antigravity"] -- "token counts + official quota + management" --> C
 ```
 
 - **No proxy**: the plugin only reads token counts from local session logs. Antigravity keeps talking to Google directly.
@@ -173,7 +182,7 @@ Technical details: [SECURITY.md](SECURITY.md).
 When the admin's top bar shows "`vX.Y.Z 待更新`" (update available), click to confirm and members follow automatically. Or download a newer package and run **[1] Install** again.
 
 > [!IMPORTANT]
-> When upgrading from `v5.2.0` or earlier, the admin must redeploy the cloud script once (the URL stays the same and members don't need to pair again). See the [admin guide](docs/ADMIN_GUIDE.md#四日常维护) (Chinese).
+> When upgrading from `v5.2.2` or earlier, the admin should redeploy the cloud script once (the URL stays the same and members don't need to pair again). See the [admin guide](docs/ADMIN_GUIDE.md#四日常维护) (Chinese).
 
 ## ❓ FAQ
 
@@ -181,6 +190,12 @@ When the admin's top bar shows "`vX.Y.Z 待更新`" (update available), click to
 <summary><b>Can the admin see my chats?</b></summary>
 <br/>
 No. Chat content, code and file paths are never uploaded — only token counts, times, model names, plus your bound email and basic device info to identify your seat (see <a href="SECURITY.md">SECURITY.md</a>).
+</details>
+
+<details>
+<summary><b>Why does the panel say "CLI离线推算中" (CLI offline estimation) or show a device offline?</b></summary>
+<br/>
+Per-member token and <code>$</code> stats still work normally. The desktop app alone does not expose Google's official remaining pool percentage, so without the CLI the panel estimates from reported usage. Install the official <code>agy</code> CLI and sign in once on any admin machine (primary or paired secondary PC) to sync live official remaining <code>%</code> and reset times automatically. Devices appear online whenever they have chat activity or a background heartbeat within the last 30 minutes.
 </details>
 
 <details>

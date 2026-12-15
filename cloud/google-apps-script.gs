@@ -1,5 +1,5 @@
 /**
- * AGY 家庭用量面板 (agy-family-hub) — Google Drive 云端服务 (v5.2)
+ * AGY 家庭用量面板 (agy-family-hub) — Google Drive 云端服务 (v5.23)
  * Google Drive 高速分片缓存 + 强制预绑定/setupAdmin防抢注 + PropertiesService 分片吊销防回滚 + 成员最小数据脱敏 + 邮件/Telegram 通知中心
  *
  * 【升级部署方法（保持原网址不变！）】：
@@ -24,7 +24,7 @@ var MAX_AUDIT_LOGS = 120;
 var MAX_ACTIVE_ROSTER = 6;
 var MAX_PAYLOAD_BYTES = 2 * 1024 * 1024;
 var MAX_EVENTS_PER_REQ = 3000;
-var HEARTBEAT_DRIVE_FLUSH_MS = 8 * 60 * 1000;  // 纯心跳无数据变更时每 8 分钟合并落盘一次（8m + 5m 心跳 < 15m 在线阈值，避免缓存刷新时短暂闪现离线）
+var HEARTBEAT_DRIVE_FLUSH_MS = 8 * 60 * 1000;  // 纯心跳无数据变更时每 8 分钟合并落盘一次（远低于 30m 在线阈值，避免缓存刷新时闪现离线）
 var BACKUP_INTERVAL_MS = 15 * 60 * 1000;       // 每 15 分钟自动滚动保存一份健康数据库备份
 var COMPACT_BYTE_LIMIT = Math.floor(8.5 * 1024 * 1024); // 数据库序列化超过 8.5MB 时自动触发历史事件 15 分钟桶压缩
 var ALERT_COOLDOWN_MS = 6 * 3600 * 1000;       // 同类告警 6 小时冷却防刷屏
@@ -64,6 +64,7 @@ function defaultPolicy() {
     cleanFloorBaselines: {},          // 纯净短窗口簇认证的防缩水下限 { 'gemini-5h': 553.56, ... }，严禁被偷跑脏账向下洗白
     baselineResetAtMs: 0,             // 移除错装设备或重置基准后的时间水位线，忽略此前污染快照
     autoCalibrateBaseline: true,
+    allowMemberCliQuotaFallback: false, // 默认关闭；开启后当管理员超 15 分钟无 CLI 读数时，允许已核验家庭号成员的 agy CLI 辅助补采官方余量
     collectionIntervalMinutes: 5,
     collectionPaused: false,
     // 告警通知配置（默认关闭，管理员按需开启）
@@ -449,7 +450,9 @@ function mergeEventsMonotonic(existingList, incomingList, cutoffSec, nowSec, cal
       var mod = String(item[2] || 'unknown');
       var bKey = 'b15_' + slotSec + '_' + mod + (itemDev ? '_' + itemDev : '');
       if (!oldBuckets[bKey]) {
-        oldBuckets[bKey] = [bKey, slotSec, mod, 0, 0, 0, 0, 0, itemDev];
+        oldBuckets[bKey] = [bKey, ts, mod, 0, 0, 0, 0, 0, itemDev];
+      } else if (ts > oldBuckets[bKey][1]) {
+        oldBuckets[bKey][1] = ts;
       }
       oldBuckets[bKey][3] += Number(item[3] || 0);
       oldBuckets[bKey][4] += Number(item[4] || 0);
@@ -463,7 +466,7 @@ function mergeEventsMonotonic(existingList, incomingList, cutoffSec, nowSec, cal
       } else {
         oldBuckets[item[0]] = [
           item[0],
-          item[1],
+          Math.max(Number(existB[1]) || 0, Number(item[1]) || 0),
           item[2],
           Math.max(existB[3], item[3]),
           Math.max(existB[4], item[4]),
@@ -1595,44 +1598,97 @@ function handleRequest(req) {
       }
     }
 
-    // 【官方配额读数与满池基准仅采信家庭组管理员授权设备】
+    // 【官方配额读数与满池基准仅采信家庭组管理员授权设备（或管理员显式开启的已核验成员 CLI 辅助补采）】
     var admEmailNorm = db.adminEmail ? String(db.adminEmail).toLowerCase() : '';
     var admRosterObj = admEmailNorm && db.roster ? db.roster[admEmailNorm] : null;
     var reqMemNormForAuth = req.memberId ? String(req.memberId).trim().toLowerCase() : '';
     var reqCodeNormForAuth = String(req.enrollCode || '').trim().toUpperCase();
+    var authedCredEmailNorm =
+      authenticatedDeviceCred && authenticatedDeviceCred.email
+        ? String(authenticatedDeviceCred.email).trim().toLowerCase()
+        : '';
+    var isCredBoundToAdminSeat = Boolean(
+      !isCallerDeviceRevoked &&
+      authedCredEmailNorm &&
+      ((admEmailNorm && authedCredEmailNorm === admEmailNorm) ||
+        (db.roster &&
+          db.roster[authedCredEmailNorm] &&
+          db.roster[authedCredEmailNorm].role === 'admin' &&
+          db.roster[authedCredEmailNorm].active !== false))
+    );
     var hasVerifiedAdminEnrollCode = Boolean(
-      admEmailNorm &&
-      reqMemNormForAuth === admEmailNorm &&
-      ((authenticatedDeviceCred && authenticatedDeviceCred.email === admEmailNorm) ||
-        (admRosterObj &&
+      !isCallerDeviceRevoked &&
+      (isCredBoundToAdminSeat ||
+        (admEmailNorm &&
+          reqMemNormForAuth === admEmailNorm &&
+          admRosterObj &&
           admRosterObj.enrollCode &&
           reqCodeNormForAuth === String(admRosterObj.enrollCode).trim().toUpperCase()))
     );
-    var isTrustedQuotaAuthority = Boolean(isAdmin || hasVerifiedAdminEnrollCode);
+    var isAdminOwnAuthority = Boolean(isAdmin || hasVerifiedAdminEnrollCode);
+
+    var prevOffObj = db.anchors && db.anchors.officialQuota;
+    var prevOffCapturedMs = (prevOffObj && prevOffObj.capturedAt && Date.parse(prevOffObj.capturedAt)) || 0;
+    var hasFreshAdminOfficialQuota = Boolean(
+      prevOffObj &&
+      prevOffObj.authorityTier === 'admin' &&
+      prevOffCapturedMs > 0 &&
+      Date.now() - prevOffCapturedMs < 15 * 60 * 1000
+    );
+    var isVerifiedActiveMemberForCli = Boolean(
+      !isCallerDeviceRevoked &&
+      authenticatedDeviceCred &&
+      authenticatedDeviceCred.email &&
+      db.roster &&
+      db.roster[authenticatedDeviceCred.email] &&
+      db.roster[authenticatedDeviceCred.email].active !== false &&
+      req.deviceInfo &&
+      req.deviceInfo.accountStatus === 'verified'
+    );
+    var isMemberCliFallbackEnabled = Boolean(db.policy && db.policy.allowMemberCliQuotaFallback);
+    var isAllowedMemberCliFallback = Boolean(
+      !isAdminOwnAuthority &&
+      isMemberCliFallbackEnabled &&
+      isVerifiedActiveMemberForCli &&
+      !hasFreshAdminOfficialQuota
+    );
+    var isTrustedQuotaAuthority = Boolean(isAdminOwnAuthority || isAllowedMemberCliFallback);
 
     if (!isTrustedQuotaAuthority && (req.quotaSnapshot || req.anchors)) {
-      if (compareSemver(String(req.clientVersion || '0.0.0'), '4.7.2') >= 0) {
+      // 若管理员已开启成员 CLI 辅助补采，仅因管理员 15 分钟内刚上报过而忽略本次成员冗余快照时，不记为伪造告警
+      var isBenignFallbackSkip = Boolean(
+        !isAdminOwnAuthority &&
+        isMemberCliFallbackEnabled &&
+        isVerifiedActiveMemberForCli &&
+        hasFreshAdminOfficialQuota
+      );
+      if (!isBenignFallbackSkip && compareSemver(String(req.clientVersion || '0.0.0'), '4.7.2') >= 0) {
         appendAuditLog(db, {
           type: 'quota.spoof',
           severity: 'high',
           memberId: reqMemNormForAuth || 'unknown',
-          title: '拦截非管理员设备上传全局官方配额读数 (' + (reqMemNormForAuth || 'unknown') + ')',
-          detail: '普通成员设备并非官方配额权威源，其上传的 quotaSnapshot / anchors 已被云端丢弃拦截。'
+          title: '拦截未授权成员设备上传全局官方配额读数 (' + (reqMemNormForAuth || 'unknown') + ')',
+          detail: '非管理员配额权威源（或未通过家庭组账号核验）上传的 quotaSnapshot / anchors 已被云端丢弃拦截。'
         }, true);
         dirty = true;
       }
     }
 
     if (isTrustedQuotaAuthority && req.anchors && typeof req.anchors === 'object') {
-      db.anchors = Object.assign({}, db.anchors || {}, req.anchors, {
-        updatedAt: new Date().toISOString(),
-        updatedBy: String(req.memberEmail || req.memberName || 'agy_cli')
-      });
-      dirty = true;
+      var sanitizedAnchors = sanitizeIncomingOfficialAnchorsServer(
+        req.anchors,
+        db.anchors || {},
+        isAdminOwnAuthority ? 'admin' : 'member_fallback',
+        String(req.memberEmail || req.memberName || 'agy_cli')
+      );
+      if (sanitizedAnchors) {
+        db.anchors = sanitizedAnchors;
+        dirty = true;
+      }
     }
 
-    // 接收单人掉额换算率样本 (solo-rate) 与官方配额快照 + 低余额预警（仅限管理员权威源）
-    if (isTrustedQuotaAuthority && Array.isArray(req.newSoloSamples) && req.newSoloSamples.length > 0) {
+    // 接收单人掉额换算率样本 (solo-rate)：仅限持有 adminKey 的管理员主机（拥有完整非脱敏成员明细）
+    if (isAdmin && Array.isArray(req.newSoloSamples) && req.newSoloSamples.length > 0) {
       db.soloSamples = Array.isArray(db.soloSamples) ? db.soloSamples : [];
       var existingSoloKeys = {};
       for (var si = 0; si < db.soloSamples.length; si++) {
@@ -1697,7 +1753,7 @@ function handleRequest(req) {
       }
     }
 
-    if (isTrustedQuotaAuthority && req.learnedBaselines && db.policy && db.policy.autoCalibrateBaseline) {
+    if (isAdmin && req.learnedBaselines && db.policy && db.policy.autoCalibrateBaseline) {
       var lb = req.learnedBaselines;
       var lockedB = (db.policy && db.policy.lockedBaselines) || {};
       var floors = (db.policy && db.policy.cleanFloorBaselines) || {};
@@ -1769,7 +1825,9 @@ function aggregatePeerEventsForMemberView(events, cutoffSec) {
     var isLongCtx = mod.toLowerCase().indexOf('carbon') >= 0 && (inTok + crTok) / inv > 200000;
     var bKey = 'b15_' + slotSec + '_' + mod + (isLongCtx ? '_lc' : '');
     if (!buckets[bKey]) {
-      buckets[bKey] = [bKey, slotSec, mod, 0, 0, 0, 0, 0, ''];
+      buckets[bKey] = [bKey, ts, mod, 0, 0, 0, 0, 0, ''];
+    } else if (ts > buckets[bKey][1]) {
+      buckets[bKey][1] = ts;
     }
     buckets[bKey][3] += inTok;
     buckets[bKey][4] += crTok;
@@ -1797,9 +1855,15 @@ function buildResponseJson(db, req, isAdmin, enrolledMemberInfo, extraMeta) {
   var callerDevSlug = req.deviceInfo && req.deviceInfo.deviceSlug ? String(req.deviceInfo.deviceSlug) : '';
   var isCallerDeviceRevoked = Boolean(callerDevSlug && db.revokedDevices && db.revokedDevices[callerDevSlug]);
   var callerEmailNorm = String(req.memberEmail || req.memberId || '').trim().toLowerCase();
-  if (!isAdmin && req.deviceToken && db.deviceCredentials) {
-    var cObj = db.deviceCredentials[sha256HexServer(req.deviceToken)];
-    if (cObj && cObj.email) callerEmailNorm = String(cObj.email).toLowerCase();
+  var activeDevTokOut = String(req.deviceToken || (extraMeta && extraMeta.issuedDeviceToken) || '').trim();
+  var verifiedCredOut =
+    !isAdmin && activeDevTokOut && db.deviceCredentials
+      ? db.deviceCredentials[sha256HexServer(activeDevTokOut)] || null
+      : null;
+  if (!isAdmin && verifiedCredOut && verifiedCredOut.email) {
+    callerEmailNorm = String(verifiedCredOut.email).toLowerCase();
+  } else if (!isAdmin && enrolledMemberInfo && enrolledMemberInfo.email) {
+    callerEmailNorm = String(enrolledMemberInfo.email).toLowerCase();
   }
   var cutoffSec = Math.floor(Date.now() / 1000) - RETENTION_SECONDS;
 
@@ -1961,14 +2025,29 @@ function buildResponseJson(db, req, isAdmin, enrolledMemberInfo, extraMeta) {
     });
   }
 
+  var admEmNormOut = db.adminEmail ? String(db.adminEmail).toLowerCase() : '';
+  var verifiedCredEmOut =
+    verifiedCredOut && verifiedCredOut.email ? String(verifiedCredOut.email).toLowerCase() : '';
+  var isCallerAdminSeatOut = Boolean(
+    !isCallerDeviceRevoked &&
+    (isAdmin ||
+      (verifiedCredEmOut &&
+        ((admEmNormOut && verifiedCredEmOut === admEmNormOut) ||
+          (db.roster &&
+            db.roster[verifiedCredEmOut] &&
+            db.roster[verifiedCredEmOut].role === 'admin' &&
+            db.roster[verifiedCredEmOut].active !== false))))
+  );
+
   var out = {
     ok: true,
-    serverVersion: 5.2,
+    serverVersion: 5.23,
     serverTimeMs: Date.now(),
     updatedAt: db.updatedAt,
     hasAdminClaimed: Boolean(db.adminKey),
-    adminEmail: isAdmin ? db.adminEmail || '' : '',
+    adminEmail: isAdmin || (isCallerAdminSeatOut && verifiedCredEmOut === admEmNormOut) ? db.adminEmail || '' : '',
     isAdmin: isAdmin,
+    isQuotaAuthority: Boolean(isAdmin || isCallerAdminSeatOut),
     legacyKeyDisabled: Boolean(db.legacyKeyDisabled),
     credentialedDevices: isAdmin ? buildCredentialedDeviceMap(db) : undefined,
     isDeviceRevoked: isCallerDeviceRevoked,
@@ -2005,6 +2084,7 @@ function mergePolicy(base, patch) {
       'strictRosterOnly',
       'requireEmailBinding',
       'autoCalibrateBaseline',
+      'allowMemberCliQuotaFallback',
       'collectionPaused',
       'notifyEmailEnabled',
       'webhookEnabled'
@@ -2065,6 +2145,59 @@ function mergePolicy(base, patch) {
     if (patch.collectionIntervalMinutes !== undefined) res.collectionIntervalMinutes = clampNum(patch.collectionIntervalMinutes, 1, 60, 5);
   }
   return res;
+}
+
+function sanitizeIncomingOfficialAnchorsServer(rawAnchors, existingAnchors, authorityTier, updatedBy) {
+  if (!rawAnchors || typeof rawAnchors !== 'object') return null;
+  var nowMs = Date.now();
+  var maxFutureResetMs = nowMs + 9 * 86400 * 1000;
+  var sanitizeReset = function(v, fb) {
+    if (v === null || v === undefined || v === '') return fb !== undefined ? fb : null;
+    var n = Number(v);
+    if (isNaN(n) || n <= 0 || n > maxFutureResetMs) return fb !== undefined ? fb : null;
+    return Math.round(n);
+  };
+  var allowedBucketIds = { 'gemini-5h': true, 'gemini-weekly': true, '3p-5h': true, '3p-weekly': true };
+  var cleanOff = existingAnchors.officialQuota || null;
+  if (rawAnchors.officialQuota && typeof rawAnchors.officialQuota === 'object' && Array.isArray(rawAnchors.officialQuota.buckets)) {
+    var cleanBuckets = [];
+    for (var bi = 0; bi < rawAnchors.officialQuota.buckets.length; bi++) {
+      var b = rawAnchors.officialQuota.buckets[bi];
+      if (!b || typeof b !== 'object' || !allowedBucketIds[b.id]) continue;
+      var rem = b.remainingPct !== null && b.remainingPct !== undefined ? clampNum(b.remainingPct, 0, 100, null) : null;
+      var used = b.usedPct !== null && b.usedPct !== undefined ? clampNum(b.usedPct, 0, 100, rem !== null ? Math.round((100 - rem) * 1000) / 1000 : null) : null;
+      var rMs = sanitizeReset(b.resetMs, null);
+      if (rem === null && !rMs) continue;
+      cleanBuckets.push({
+        id: b.id,
+        label: b.id,
+        remainingPct: rem,
+        usedPct: used,
+        resetMs: rMs
+      });
+    }
+    if (cleanBuckets.length === 0 && rawAnchors.officialQuota.buckets.length > 0) return null;
+    var rawCapMs = rawAnchors.officialQuota.capturedAt ? Date.parse(String(rawAnchors.officialQuota.capturedAt)) : nowMs;
+    if (isNaN(rawCapMs) || rawCapMs > nowMs + 2 * 60 * 1000 || rawCapMs < nowMs - 24 * 3600 * 1000) rawCapMs = nowMs;
+    cleanOff = {
+      capturedAt: new Date(rawCapMs).toISOString(),
+      capturedBy: String(rawAnchors.officialQuota.capturedBy || updatedBy || 'agy_cli').slice(0, 64),
+      authorityTier: authorityTier || 'admin',
+      buckets: cleanBuckets
+    };
+  }
+  return {
+    source: rawAnchors.source === 'agy_cli' ? 'agy_cli' : (existingAnchors.source || 'rolling'),
+    gemini5hResetMs: sanitizeReset(rawAnchors.gemini5hResetMs, existingAnchors.gemini5hResetMs || null),
+    geminiWeeklyResetMs: sanitizeReset(rawAnchors.geminiWeeklyResetMs, existingAnchors.geminiWeeklyResetMs || null),
+    p35hResetMs: sanitizeReset(rawAnchors.p35hResetMs, existingAnchors.p35hResetMs || null),
+    p3WeeklyResetMs: sanitizeReset(rawAnchors.p3WeeklyResetMs, existingAnchors.p3WeeklyResetMs || null),
+    fiveHourAnchorMs: sanitizeReset(rawAnchors.fiveHourAnchorMs, existingAnchors.fiveHourAnchorMs || null),
+    weeklyAnchorMs: sanitizeReset(rawAnchors.weeklyAnchorMs, existingAnchors.weeklyAnchorMs || null),
+    officialQuota: cleanOff,
+    updatedAt: new Date().toISOString(),
+    updatedBy: updatedBy
+  };
 }
 
 function clampNum(val, minV, maxV, fallback) {
@@ -2369,7 +2502,8 @@ function compactDbIfOversized(db, currentSerializedBytes) {
         var mod = String(ev[2] || 'unknown');
         var dev = String(ev[8] || '');
         var bk = 'b15_' + slot + '_' + mod + (dev ? '_' + dev : '');
-        if (!buckets[bk]) buckets[bk] = [bk, slot, mod, 0, 0, 0, 0, 0, dev];
+        if (!buckets[bk]) buckets[bk] = [bk, ts, mod, 0, 0, 0, 0, 0, dev];
+        else if (ts > buckets[bk][1]) buckets[bk][1] = ts;
         buckets[bk][3] += Number(ev[3] || 0);
         buckets[bk][4] += Number(ev[4] || 0);
         buckets[bk][5] += Number(ev[5] || 0);

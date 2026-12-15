@@ -4,7 +4,7 @@ description: >-
   零 Token 毫秒级查看家庭组双池额度排行、重置倒计时、近7天趋势 (/family, /family 7d, /family sync)、一次性配对码加入家庭组 (/family pair) 及上传报文隐私透明自查 (/family audit)。
 ---
 
-# `/family` 家庭组零 Token 快捷指令 (`v5.2.2`)
+# `/family` 家庭组零 Token 快捷指令 (`v5.2.3`)
 
 用户在聊天输入框输入 `/family` 时，本插件的 `PreInvocation` 钩子会在调用大模型前直接以 **0 Token 消耗、`< 50ms`** 返回本地热缓存看板（内置 12 秒安全超时兜底，避免配对码进入大模型上下文）：
 

@@ -23,7 +23,7 @@
 | `scripts/sign-release.cjs` | 离线口令加密 `Ed25519` 发版签名工具（仅在正式发版打标签前运行） |
 | `scripts/package.cjs` | 生成各平台安装包（`npm run package`） |
 | `setup/` | 安装管理脚本：`agy-setup.ps1`（Windows）、`agy-setup.sh`（macOS / Linux） |
-| `cloud/google-apps-script.gs` | 部署在管理员 Google Drive 的云端脚本 (`v5.2`) |
+| `cloud/google-apps-script.gs` | 部署在管理员 Google Drive 的云端脚本 (`v5.23`) |
 | `test/repo-verify.cjs` | 自动化安全与核心业务自检套件 |
 
 修改代码后请依次执行：
@@ -49,4 +49,4 @@ npm test
 1. 同步更新版本号：`package.json`、`plugin.json`、`lib/core.cjs`（`CLIENT_VERSION`）、`src/app.js`、`scripts/build.cjs`（页面标题）、`README.md` 与 `README.en.md` 版本徽章、`SECURITY.md`、两个 `SKILL.md` 标题，并在 `CHANGELOG.md` 写明本版改动；若改动了 `cloud/google-apps-script.gs`，在升级提示中提醒管理员重新部署云端脚本。
 2. 执行 `npm run build` 重新生成构建产物后，显式运行 `npm run sign-release`（即 `node scripts/sign-release.cjs .`）并输入离线私钥加密口令，对全部 10 个可分发文件更新 `release-signature.json`。
    - 如果是您自己的 Fork 仓库，可先运行 `node scripts/sign-release.cjs --init-key` 生成口令加密的离线密钥对，同步替换 `lib/core.cjs`（`OFFICIAL_RELEASE_PUBLIC_KEY_PEM`）、`setup/agy-setup.ps1`（`$OfficialPubPem`）与 `setup/agy-setup.sh`（`OFFICIAL_PUB_PEM`）三处的内置公钥后再编译与签名（自动化测试会强制校验三处公钥完全一致）。
-3. 运行 `REQUIRE_OFFICIAL_RELEASE_SIG=1 npm test` 确认正式发版签名通过，再运行 `npm run package` 在 `dist/` 生成 `AGY-Family-Hub-v<版本>-Windows.zip`、`-macOS.zip`、`-Linux.tar.gz` 与 `SHA256SUMS.txt`（未通过官方签名时拒绝打包），上传到 Release 附件；推送代码并创建对应的 GitHub Release 标签（如 `v5.2.2`，CI 在 `v*` 标签上会强制执行官方发布公钥验签）。
+3. 运行 `REQUIRE_OFFICIAL_RELEASE_SIG=1 npm test` 确认正式发版签名通过，再运行 `npm run package` 在 `dist/` 生成 `AGY-Family-Hub-v<版本>-Windows.zip`、`-macOS.zip`、`-Linux.tar.gz` 与 `SHA256SUMS.txt`（未通过官方签名时拒绝打包），上传到 Release 附件；推送代码并创建对应的 GitHub Release 标签（如 `v5.2.3`，CI 在 `v*` 标签上会强制执行官方发布公钥验签）。

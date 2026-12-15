@@ -1,18 +1,18 @@
 {
   "format": "agy-official-release-v5.1",
-  "version": "5.2.2",
-  "signedAt": "2026-12-14T00:55:16.739Z",
+  "version": "5.2.3",
+  "signedAt": "2026-12-15T00:52:55.235Z",
   "filesSha256": {
-    "plugin.json": "1f0390aecf8529607987aa1e59de1564e2bc487d31daf110a9b9003963f01692",
-    "README.md": "83699d53d0b305957565c1d1f689feccd72313babe3d6efc586e5ce8d98cbead",
+    "plugin.json": "d3484041b5d53c11f0dc9b88e2c9c2b386c634087b485a96e6d7bb30571207f0",
+    "README.md": "1e422d14138b79c02ae431dfa95631a2136af2e32a3e6f6fbf243abf8e7d52a0",
     "assets/logo.svg": "0bacb8ac4e832000606b57a21cae2bc742ed7e63d8dae9e65a6580af38e688f7",
-    "lib/core.cjs": "3ff73465a013dfd811645f03c9b92bf61ea8a3e2a8717a4fe11616f524d11f27",
-    "scripts/hook.cjs": "8667baf7614e53ec2562e3d9a370ab54b914fe293ee3db827ba30b8ac1da6b7e",
+    "lib/core.cjs": "1e1e885dfce0d565f629d32996d70d59e77ce21f99c7637b51765f7a6e828c9a",
+    "scripts/hook.cjs": "6f59d85993598c11c87da9046803e35b6edd35e9f2ee0730cb2a880f129ea97c",
     "scripts/server.cjs": "f181059771d26b715abacae950942aeeeb8731968ae248555e77873b3df3c0b5",
-    "ui/app.html": "5d11dc5a844c8215743f3790ebcc49b543ae4bb3e822700fe498cfd4f56940e9",
-    "skills/family/SKILL.md": "c8ff19a58e506e3258201b1916204ebcbbced9866daafef80d132e52c076415c",
-    "skills/family-usage/SKILL.md": "ca30ff5f4d3cbe5df6184e2ebbd5b774022674a561ae373ae8843deeb76c4cf1",
-    "cloud/google-apps-script.gs": "f92eaea3e2696a7eb44e350b1bed9f589a717734420a375886626756c095bcbb"
+    "ui/app.html": "590fd8cf46542d3aaf810272f0fc0d0bfa1d3f6fd996a0b241c6abbc50e1afbd",
+    "skills/family/SKILL.md": "4e9fa1bbbee3098bc740ecb1bbcae78d4cdb9390136a74c46479ae1978de6b52",
+    "skills/family-usage/SKILL.md": "6f81abd01d138e05082a7c8b1594fed79b9568e0b6111554dc556337a720ed1c",
+    "cloud/google-apps-script.gs": "e41f2a31b439a490fcd0b334b70d0d11801fe7cf48b8e9593fdbff4455144027"
   },
-  "signatureBase64": "GWDM9fMcICqW5VYYD8msqpsS+nfkV/5MbPHLpmMp5/5VL0Pxa4ilNPPlPuQjPvYgPE5N2q/YH+R8Qw0kfglTDQ=="
+  "signatureBase64": "6W4/mlQCtCC/6lew1vyB3AocLeKVZ7LLNJmdx88ezocY38sLt0DF5pQQgHOsZI9P6e3pnTK03DmCq5F+oT8rBA=="
 }
