@@ -1390,11 +1390,11 @@ async function runTests() {
       };
 
       for (const [drawerName, expectedMarker] of [
-        ['roster', '家庭组 6 人花名册'],
+        ['roster', '留空=创建🔒零明文隐私席位'],
         ['trends', '全组汇总'],
         ['audit', '用量对账与完整性核查中心'],
         ['guard', 'Telegram 机器人简报'],
-        ['deploy', '允许已核验家庭号成员的']
+        ['deploy', '零明文隐私模式']
       ]) {
         await fireUiAction('nav-drawer', { 'data-drawer': drawerName });
         assert(
@@ -1472,6 +1472,374 @@ async function runTests() {
       assert.strictEqual(b15State.buckets.p3Weekly.totals.invocations, 5, '>48h compacted b15_ events inside first 15m of cycle MUST NOT be dropped');
       assert.strictEqual(b15State.buckets.p3Weekly.poolAudit.hasGhostAlert, false, '>48h compacted b15_ bucket MUST match 10-minute quotaHistory interval without false ghost alert');
       assert.strictEqual(b15State.antiCheat.suspectRanking.length, 0, 'Active-cycle resolved ghostIncidentHistory false positive MUST auto-clear from suspectRanking');
+
+      // (i) v5.3.0: Orca / T3 Code / ACP dual-track SQLite (.db) discovery, protobuf metadata parsing & fork/cross-source step fingerprint deduplication
+      const { DatabaseSync } = require('node:sqlite');
+      const encodePbVarint = (num) => {
+        let v = BigInt(Math.max(0, Math.floor(Number(num) || 0)));
+        const out = [];
+        do {
+          let b = Number(v & 127n);
+          v >>= 7n;
+          if (v > 0n) b |= 128;
+          out.push(b);
+        } while (v > 0n);
+        return Buffer.from(out);
+      };
+      const encodePbFieldVarint = (fieldNo, val) => Buffer.concat([encodePbVarint((fieldNo << 3) | 0), encodePbVarint(val)]);
+      const encodePbFieldBytes = (fieldNo, buf) => Buffer.concat([encodePbVarint((fieldNo << 3) | 2), encodePbVarint(buf.length), buf]);
+      const buildStepMetadataBlob = ({ tsSec, modelEnum, inTok = 0, outTok = 0, cacheReadTok = 0, thinkingTok = 0 }) => {
+        const tsMsg = encodePbFieldVarint(1, tsSec);
+        const usageParts = [encodePbFieldVarint(1, modelEnum)];
+        if (inTok > 0) usageParts.push(encodePbFieldVarint(2, inTok));
+        if (outTok > 0) usageParts.push(encodePbFieldVarint(3, outTok));
+        if (cacheReadTok > 0) usageParts.push(encodePbFieldVarint(5, cacheReadTok));
+        if (thinkingTok > 0) usageParts.push(encodePbFieldVarint(10, thinkingTok));
+        return Buffer.concat([encodePbFieldBytes(8, tsMsg), encodePbFieldBytes(9, Buffer.concat(usageParts))]);
+      };
+      const createStepsSqliteDb = (dbFilePath, rows) => {
+        fs.mkdirSync(path.dirname(dbFilePath), { recursive: true });
+        const db = new DatabaseSync(dbFilePath);
+        try {
+          db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB)');
+          const stmt = db.prepare('INSERT INTO steps (idx, step_type, status, metadata) VALUES (?, ?, ?, ?)');
+          for (const r of rows) {
+            stmt.run(r.idx, r.stepType, r.status, buildStepMetadataBlob(r));
+          }
+        } finally {
+          db.close();
+        }
+      };
+
+      const prevOrcaEnv = process.env.ORCA_USER_DATA_PATH;
+      const prevT3Env = process.env.T3CODE_HOME;
+      const prevGemEnv = process.env.GEMINI_HOME;
+      try {
+        const mockOrcaRoot = path.join(tmpRoot, 'orca-data');
+        const mockT3Root = path.join(tmpRoot, 't3code-home');
+        const mockGemHome = path.join(tmpRoot, 'custom-gemini-home');
+        const orcaSlotHex = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+        const t3SlotHex = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+        const orcaSlotAppDir = path.join(mockOrcaRoot, 'agy-sessions', orcaSlotHex);
+        const t3SlotAppDir = path.join(mockT3Root, 'userdata', 'providers', 'antigravity', t3SlotHex, 'antigravity-acp');
+        const acpAppDir = path.join(mockGemHome, 'antigravity-acp');
+        fs.mkdirSync(path.join(orcaSlotAppDir, 'conversations'), { recursive: true });
+        fs.mkdirSync(path.join(t3SlotAppDir, 'conversations'), { recursive: true });
+        fs.mkdirSync(path.join(acpAppDir, 'conversations'), { recursive: true });
+
+        process.env.ORCA_USER_DATA_PATH = mockOrcaRoot;
+        process.env.T3CODE_HOME = mockT3Root;
+        process.env.GEMINI_HOME = mockGemHome;
+
+        const discoveredRoots = core.discoverUsageSourceRoots({});
+        assert(discoveredRoots.some((r) => r.surface === 'orca' && r.appDir === path.resolve(orcaSlotAppDir)), 'discoverUsageSourceRoots must discover Orca 32-hex slot');
+        assert(discoveredRoots.some((r) => r.surface === 't3code' && r.appDir === path.resolve(t3SlotAppDir)), 'discoverUsageSourceRoots must discover T3 Code 64-hex ACP slot');
+        assert(discoveredRoots.some((r) => r.surface === 'acp' && r.appDir === path.resolve(acpAppDir)), 'discoverUsageSourceRoots must discover standalone GEMINI_HOME ACP root');
+
+        const stepTs1 = nowSec - 600;
+        const stepTs2 = nowSec - 540;
+        const stepTs3 = nowSec - 480;
+        const orcaDbPath = path.join(orcaSlotAppDir, 'conversations', 'conv_orca_1.db');
+        createStepsSqliteDb(orcaDbPath, [
+          { idx: 3, stepType: 15, status: 3, tsSec: stepTs1, modelEnum: 1400, inTok: 12000, outTok: 3000, cacheReadTok: 8000 },
+          // Context compaction step (step_type=23) with archived status=5 and thinking-only output tokens
+          { idx: 6, stepType: 23, status: 5, tsSec: stepTs2, modelEnum: 1525, inTok: 5000, outTok: 0, cacheReadTok: 2000, thinkingTok: 1500 }
+        ]);
+        // Co-existing JSONL for conv_orca_1 step 3 with more specific model name — must merge 1:1 without double counting!
+        const orcaJsonlDir = path.join(orcaSlotAppDir, 'brain', 'conv_orca_1', '.system_generated', 'logs');
+        fs.mkdirSync(orcaJsonlDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(orcaJsonlDir, 'transcript_full.jsonl'),
+          JSON.stringify({
+            step_index: 3,
+            type: 'PLANNER_RESPONSE',
+            status: 'DONE',
+            created_at: new Date(stepTs1 * 1000).toISOString(),
+            model: 'claude-opus-5-5-thinking',
+            input_tokens: 12000,
+            cache_read_tokens: 8000,
+            output_tokens: 3000
+          }) + '\n',
+          'utf8'
+        );
+        // T3 Code SQLite-only conversation: 1 unique Helium step + 1 forked clone of Orca step 3 (same tsSec, pool & tokens)
+        const t3DbPath = path.join(t3SlotAppDir, 'conversations', 'conv_t3_fork.db');
+        createStepsSqliteDb(t3DbPath, [
+          { idx: 2, stepType: 15, status: 3, tsSec: stepTs3, modelEnum: 1556, inTok: 4000, outTok: 1000, cacheReadTok: 500 },
+          { idx: 9, stepType: 15, status: 3, tsSec: stepTs1, modelEnum: 1400, inTok: 12000, outTok: 3000, cacheReadTok: 8000 }
+        ]);
+
+        const parsedOrcaDb = core.parseConversationSqliteDb(orcaDbPath, 'conv_orca_1', { useHmacId: false });
+        assert.strictEqual(parsedOrcaDb.events.length, 2, 'parseConversationSqliteDb must capture both step_type=15 and compacted step_type=23/status=5');
+        assert.strictEqual(parsedOrcaDb.events[0][2], 'claude-opus-5-5');
+        assert.strictEqual(parsedOrcaDb.events[1][2], 'gemini-4-hydrogen');
+        assert.strictEqual(parsedOrcaDb.events[1][5], 1500, 'Compacted step with 0 raw output must capture thinking tokens');
+
+        const dualTrackDir = path.join(tmpRoot, 'dual-track-member');
+        core.saveLocalConfig(dualTrackDir, {
+          memberEmail: 'dual@example.com',
+          customBrainRoots: [path.join(orcaSlotAppDir, 'brain'), path.join(t3SlotAppDir, 'brain')]
+        });
+        const dtSync = await core.syncAll(dualTrackDir, { scanLocal: true, pollAgyCli: false });
+        const dtEvents = Object.values(dtSync.store.localEvents);
+        assert.strictEqual(
+          dtEvents.length,
+          3,
+          'Dual-track JSONL+SQLite coexistence and forked conversation step fingerprint deduplication MUST produce exact 3 unique steps'
+        );
+        const opusEv = dtEvents.find((e) => Number(e[3]) === 12000);
+        assert.strictEqual(opusEv[2], 'claude-opus-5-5-thinking', 'Co-existing JSONL+SQLite must preserve the more specific JSONL model name');
+      } finally {
+        if (prevOrcaEnv === undefined) delete process.env.ORCA_USER_DATA_PATH;
+        else process.env.ORCA_USER_DATA_PATH = prevOrcaEnv;
+        if (prevT3Env === undefined) delete process.env.T3CODE_HOME;
+        else process.env.T3CODE_HOME = prevT3Env;
+        if (prevGemEnv === undefined) delete process.env.GEMINI_HOME;
+        else process.env.GEMINI_HOME = prevGemEnv;
+      }
+
+      // (j) v5.3.0: Per-surface multi-account isolation (Desktop backup account MUST NOT exempt CLI/Orca or bypass auto_lock) + Antigravity 2.x IDE state.vscdb + verified_only hosted mode
+      const surfRoot = path.join(tmpRoot, 'per-surface-isolation');
+      fs.mkdirSync(surfRoot, { recursive: true });
+      const fakeDeskApp = path.join(surfRoot, '.gemini', 'antigravity');
+      const fakeIdeApp = path.join(surfRoot, '.gemini', 'antigravity-ide');
+      const fakeCliApp = path.join(surfRoot, '.gemini', 'antigravity-cli');
+      const fakeOrcaUnvApp = path.join(surfRoot, 'orca', 'agy-sessions', '11111111111111111111111111111111');
+      const fakeOrcaVerApp = path.join(surfRoot, 'orca', 'agy-sessions', '22222222222222222222222222222222');
+
+      const writeJsonlStep = (appDir, convId, stepIdx, tsSec, inTok, outTok) => {
+        const p = path.join(appDir, 'brain', convId, '.system_generated', 'logs', 'transcript_full.jsonl');
+        fs.mkdirSync(path.dirname(p), { recursive: true });
+        fs.writeFileSync(
+          p,
+          JSON.stringify({
+            step_index: stepIdx,
+            type: 'PLANNER_RESPONSE',
+            status: 'DONE',
+            created_at: new Date(tsSec * 1000).toISOString(),
+            model: 'gemini-4-pro',
+            input_tokens: inTok,
+            output_tokens: outTok
+          }) + '\n',
+          'utf8'
+        );
+        return p;
+      };
+
+      // Desktop switched to non-family personal backup account!
+      const deskStoragePath = path.join(surfRoot, 'desktop-app_storage.json');
+      fs.writeFileSync(deskStoragePath, JSON.stringify({ 'agy.auth.currentUserEmail': 'personal-backup@gmail.com' }), 'utf8');
+      // CLI settings.json has NO email field (realistic default on Windows/macOS CLI)
+      fs.mkdirSync(fakeCliApp, { recursive: true });
+      fs.writeFileSync(path.join(fakeCliApp, 'settings.json'), JSON.stringify({ theme: 'dark' }), 'utf8');
+      // Antigravity 2.x IDE state.vscdb with 'google.google-antigravity' nested 'antigravity-storage' JSON string
+      const ideVscdbPath = path.join(surfRoot, 'ide-state.vscdb');
+      const vscdb = new DatabaseSync(ideVscdbPath);
+      try {
+        vscdb.exec('CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)');
+        vscdb
+          .prepare('INSERT INTO ItemTable (key, value) VALUES (?, ?)')
+          .run(
+            'google.google-antigravity',
+            JSON.stringify({
+              'antigravity-storage': JSON.stringify({ 'agy.onboarding.lastLoginUsername': 'surfmember@example.com' })
+            })
+          );
+      } finally {
+        vscdb.close();
+      }
+      // Verified Orca slot has a local OAuth token file with id_token JWT email payload
+      fs.mkdirSync(fakeOrcaVerApp, { recursive: true });
+      const fakeJwtPayload = Buffer.from(JSON.stringify({ email: 'surfmember@example.com' }), 'utf8').toString('base64url');
+      fs.writeFileSync(
+        path.join(fakeOrcaVerApp, 'antigravity-oauth-token'),
+        JSON.stringify({ id_token: `eyJhbGciOiJSUzI1NiJ9.${fakeJwtPayload}.sig` }),
+        'utf8'
+      );
+
+      const deskTp = writeJsonlStep(fakeDeskApp, 'c_desk', 1, nowSec - 60, 10000, 2000);
+      const ideTp = writeJsonlStep(fakeIdeApp, 'c_ide', 1, nowSec - 55, 20000, 4000);
+      const cliTp = writeJsonlStep(fakeCliApp, 'c_cli', 1, nowSec - 50, 30000, 6000);
+      const orcaUnvTp = writeJsonlStep(fakeOrcaUnvApp, 'c_orca_unv', 1, nowSec - 45, 40000, 8000);
+      const orcaVerTp = writeJsonlStep(fakeOrcaVerApp, 'c_orca_ver', 1, nowSec - 40, 50000, 10000);
+
+      const surfDataDir = path.join(tmpRoot, 'surf-member-data');
+      core.saveLocalConfig(surfDataDir, {
+        memberEmail: 'surfmember@example.com',
+        deviceToken: 'dtok_local_surface_test',
+        customAccountMeta: {
+          appStoragePath: deskStoragePath,
+          vscdbPath: ideVscdbPath,
+          cliSettingsPath: path.join(fakeCliApp, 'settings.json')
+        },
+        customBrainRoots: [
+          path.join(fakeDeskApp, 'brain'),
+          path.join(fakeIdeApp, 'brain'),
+          path.join(fakeCliApp, 'brain'),
+          path.join(fakeOrcaUnvApp, 'brain'),
+          path.join(fakeOrcaVerApp, 'brain')
+        ],
+        policy: Object.assign(core.defaultPolicy(), {
+          guardMode: 'auto_lock',
+          gemini5hPool100Usd: 1, // $1 pool so counted usage immediately exceeds 10% cap
+          maxGemini5hPoolPct: 10,
+          hostedClientMode: 'trust_count'
+        })
+      });
+
+      const surfCfg = core.loadConfig(surfDataDir);
+      assert.strictEqual(core.detectLocalActiveAccount(surfCfg, null, { transcriptPath: deskTp }).status, 'mismatch');
+      assert.strictEqual(core.detectLocalActiveAccount(surfCfg, null, { transcriptPath: ideTp }).status, 'verified', 'Antigravity 2.x google.google-antigravity key in state.vscdb must verify IDE surface');
+      assert.strictEqual(core.detectLocalActiveAccount(surfCfg, null, { transcriptPath: cliTp }).isNonFamilyExempt, false, 'Desktop backup account MUST NOT leak exemption to CLI surface');
+      assert.strictEqual(core.detectLocalActiveAccount(surfCfg, null, { transcriptPath: orcaVerTp }).status, 'verified', 'Slot token JWT payload email must verify Orca slot');
+
+      const surfSync1 = await core.syncAll(surfDataDir, { scanLocal: true, pollAgyCli: false });
+      assert.strictEqual(Object.keys(surfSync1.store.excludedNonFamilySteps).length, 1, 'Only Desktop backup-account step may be exempted');
+      assert.strictEqual(Object.keys(surfSync1.store.localEvents).length, 4, 'IDE, CLI, and both Orca slots MUST be counted under trust_count despite Desktop backup account');
+
+      // Verify Hook per-surface quota guard: Desktop backup account bypasses auto_lock, whereas CLI & Orca remain strictly blocked!
+      const deskFastState = core.getFastDashboardState(surfDataDir, { transcriptPath: deskTp, omitAppsScript: true });
+      const cliFastState = core.getFastDashboardState(surfDataDir, { transcriptPath: cliTp, omitAppsScript: true });
+      const orcaFastState = core.getFastDashboardState(surfDataDir, { transcriptPath: orcaUnvTp, omitAppsScript: true });
+      assert.strictEqual(deskFastState.guardStatus.blocked, false, 'Desktop non-family backup account must bypass family auto_lock');
+      assert.strictEqual(deskFastState.guardStatus.reasonCode, 'non_family_account_bypass');
+      assert.strictEqual(cliFastState.guardStatus.blocked, true, 'CLI surface MUST enforce auto_lock even while Desktop is on backup account!');
+      assert.strictEqual(orcaFastState.guardStatus.blocked, true, 'Orca surface MUST enforce auto_lock even while Desktop is on backup account!');
+
+      // Switch policy to hostedClientMode: 'verified_only' -> new unverified Orca step is skipped, new verified Orca step is counted!
+      core.saveLocalConfig(surfDataDir, {
+        policy: Object.assign(core.loadConfig(surfDataDir).policy, { hostedClientMode: 'verified_only' })
+      });
+      writeJsonlStep(fakeOrcaUnvApp, 'c_orca_unv_2', 1, nowSec - 20, 15000, 3000);
+      writeJsonlStep(fakeOrcaVerApp, 'c_orca_ver_2', 1, nowSec - 15, 25000, 5000);
+      const surfSync2 = await core.syncAll(surfDataDir, { scanLocal: true, pollAgyCli: false });
+      assert.strictEqual(Object.keys(surfSync2.store.excludedNonFamilySteps).length, 2, 'Unverified Orca slot step must be skipped when hostedClientMode=verified_only');
+      assert.strictEqual(Object.keys(surfSync2.store.localEvents).length, 5, 'Token-verified Orca slot step must still count when hostedClientMode=verified_only');
+
+      // (k) & (l) v5.3.0: Zero-plaintext privacy hash-seat mode + /macros/u/N/s/ URL canonicalization + pre-bound admin takeover on PC reset
+      assert.strictEqual(
+        core.validateSafeCloudEndpointUrl('https://script.google.com/macros/u/5/s/AKfycbzExampleTestDeploymentId12345/exec'),
+        'https://script.google.com/macros/s/AKfycbzExampleTestDeploymentId12345/exec',
+        'validateSafeCloudEndpointUrl must strip /macros/u/<N>/s/ multi-account prefix'
+      );
+      const privOwnerDir = path.join(tmpRoot, 'priv-owner-dir');
+      const privOwnerCfg = core.initOwnerCarpoolRole(privOwnerDir);
+      const privGasCode = core.buildFullDashboardState(privOwnerCfg, core.loadLocalStore(privOwnerDir).store, {}).appsScriptCode;
+      const privMock = createGasMockSandbox(privGasCode, 'priv-admin@example.com');
+      const privSrv = http.createServer((req, res) => {
+        if (req.method === 'GET') {
+          const parsedUrl = new URL(req.url, 'http://127.0.0.1');
+          const parameter = Object.fromEntries(parsedUrl.searchParams.entries());
+          const out = privMock.sandbox.doGet({ parameter });
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end((out && out._txt) || '{}');
+          return;
+        }
+        let body = '';
+        req.on('data', (c) => { body += c; });
+        req.on('end', () => {
+          const out = privMock.sandbox.doPost({ postData: { contents: body } });
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(out._txt);
+        });
+      });
+      await new Promise((r) => privSrv.listen(0, '127.0.0.1', r));
+      const privEp = 'http://127.0.0.1:' + privSrv.address().port + '/exec';
+      try {
+        const realMachineHost = os.hostname();
+        await core.handleDynamicAppAction(privOwnerDir, 'toggle_hide_hostname', { hideHostname: true });
+        const privBind = await core.handleDynamicAppAction(privOwnerDir, 'save_deploy_settings', {
+          endpointUrl: privEp,
+          ownerEmail: 'priv-admin@example.com',
+          familyKey: 'fam_priv_master_530',
+          privacyHashMode: true
+        });
+        assert.strictEqual(privBind.isError, false, privBind.message);
+
+        // Create an email-free privacy seat (no member Google email needed!)
+        await core.syncAll(privOwnerDir, {
+          action: 'roster_upsert',
+          scanLocal: false,
+          pollAgyCli: false,
+          targetEmail: '',
+          createPrivacySeat: true,
+          targetDisplayName: '2号匿名席位'
+        });
+        const privOwnerSt = core.getFastDashboardState(privOwnerDir, { omitAppsScript: true });
+        const privSeat = privOwnerSt.roster.find((r) => r.isPrivacySeat);
+        assert(privSeat && /^seat_[a-f0-9]{10}@privacy\.local$/.test(privSeat.email), 'Email-optional roster_upsert must create seat_<10hex>@privacy.local');
+
+        // Stranger member pairs, binds local account SHA-256 fingerprint, and syncs usage
+        const strangerDir = path.join(tmpRoot, 'stranger-privacy-member');
+        const strangerAppStorage = path.join(tmpRoot, 'stranger-app-storage.json');
+        const strangerSecretEmail = 'stranger-real-private@gmail.com';
+        fs.writeFileSync(strangerAppStorage, JSON.stringify({ 'agy.auth.currentUserEmail': strangerSecretEmail }), 'utf8');
+        const strangerBrainRoot = path.join(tmpRoot, 'stranger-home', '.gemini', 'antigravity');
+        writeJsonlStep(strangerBrainRoot, 'conv_stranger_1', 1, nowSec - 30, 80000, 15000);
+
+        const pairStranger = await core.pairWithCarpoolToken(strangerDir, privSeat.pairingToken, {
+          scanLocal: false,
+          pollAgyCli: false
+        });
+        assert.strictEqual(pairStranger.ok, true, pairStranger.syncError);
+        core.saveLocalConfig(strangerDir, {
+          customAccountMeta: { appStoragePath: strangerAppStorage, vscdbPath: '', cliSettingsPath: '' },
+          customBrainRoots: [path.join(strangerBrainRoot, 'brain')]
+        });
+        // Write step AFTER pairing cutoff so it counts in the shared group
+        writeJsonlStep(strangerBrainRoot, 'conv_stranger_postjoin', 1, Math.floor(Date.now() / 1000) + 1, 90000, 18000);
+        const hashBindAct = await core.handleDynamicAppAction(strangerDir, 'bind_local_privacy_email', {
+          email: strangerSecretEmail
+        });
+        assert.strictEqual(hashBindAct.isError, false, hashBindAct.message);
+
+        // Verify ZERO plaintext member email in local config.json AND ZERO plaintext member email or hostname in Google Drive DB!
+        const strangerCfgRaw = fs.readFileSync(path.join(strangerDir, 'config.json'), 'utf8');
+        assert.strictEqual(strangerCfgRaw.includes(strangerSecretEmail), false, 'Privacy seat local config.json MUST NOT store plaintext email!');
+        assert(strangerCfgRaw.includes(core.hashEmailSha256(strangerSecretEmail)), 'Privacy seat local config.json must store SHA-256 fingerprint');
+
+        const allDriveJsonStr = JSON.stringify(privMock.memFiles);
+        assert.strictEqual(allDriveJsonStr.includes(strangerSecretEmail), false, 'Cloud Google Drive DB MUST contain ZERO bytes of privacy member plaintext email!');
+        if (realMachineHost && realMachineHost.length >= 4 && !/^PC-/i.test(realMachineHost)) {
+          assert.strictEqual(allDriveJsonStr.includes(realMachineHost), false, 'Cloud Google Drive DB MUST contain ZERO bytes of real machine hostname under privacyHashMode!');
+        }
+
+        // Verify cloud locked boundEmailHash (admin UI only sees 12-char prefix; full 64-char SHA-256 is locked in Drive DB) and local hash-only account switch exemption works
+        assert(allDriveJsonStr.includes(core.hashEmailSha256(strangerSecretEmail)), 'Cloud Drive DB must store 64-char SHA-256 boundEmailHash');
+        await core.syncAll(privOwnerDir, { action: 'get', scanLocal: false, pollAgyCli: false });
+        const refreshedPrivSeat = core.getFastDashboardState(privOwnerDir, { omitAppsScript: true }).roster.find((r) => r.email === privSeat.email);
+        assert.strictEqual(refreshedPrivSeat.boundEmailHashPrefix, core.hashEmailSha256(strangerSecretEmail).slice(0, 12), 'Cloud privacy seat must lock SHA-256 account fingerprint prefix on first verified report');
+
+        fs.writeFileSync(strangerAppStorage, JSON.stringify({ 'agy.auth.currentUserEmail': 'stranger-other-alt@gmail.com' }), 'utf8');
+        const strangerSwitchedDet = core.detectLocalActiveAccount(core.loadConfig(strangerDir), null, {});
+        assert.strictEqual(strangerSwitchedDet.status, 'mismatch', 'Privacy seat must detect account switch mismatch purely via SHA-256 hash');
+        assert.strictEqual(strangerSwitchedDet.isNonFamilyExempt, true);
+
+        // (l) v5.3.0: Admin PC reset against existing Google Drive DB:
+        // 1) Wrong adminKey against old prebound GAS returns actionable ADMIN_KEY_MISMATCH (never confusing member pairing error, never hijacks);
+        // 2) Owner re-deploying newly copied pre-bound Code.gs seamlessly re-binds adminKey while preserving existing roster & paired members!
+        const resetAdminDir = path.join(tmpRoot, 'reinstalled-admin-pc');
+        const resetAdminCfg = core.initOwnerCarpoolRole(resetAdminDir);
+        const mismatchBind = await core.handleDynamicAppAction(resetAdminDir, 'save_deploy_settings', {
+          endpointUrl: privEp,
+          ownerEmail: 'priv-admin@example.com'
+        });
+        assert.strictEqual(mismatchBind.isError, true, 'Un-redeployed GAS must reject unknown new adminKey');
+        assert(mismatchBind.message.includes('本机管理员密钥与您 Google Drive 中已有家庭组的旧密钥不一致'), 'Must show clear ADMIN_KEY_MISMATCH guidance instead of member AGYCAR prompt');
+
+        // Now simulate owner copying pre-bound v5.3 script from resetAdminDir and deploying new version on script.google.com (same Drive memFiles & props!)
+        const redeployedGasCode = core.buildFullDashboardState(resetAdminCfg, core.loadLocalStore(resetAdminDir).store, {}).appsScriptCode;
+        vm.runInContext(redeployedGasCode, privMock.sandbox);
+        const takeoverSync = await core.syncAll(resetAdminDir, { action: 'sync', scanLocal: false, pollAgyCli: false });
+        assert.strictEqual(takeoverSync.syncError, '', 'Owner re-deploying pre-bound Code.gs must seamlessly re-bind existing Drive DB: ' + takeoverSync.syncError);
+        const takeoverState = core.getFastDashboardState(resetAdminDir, { omitAppsScript: true });
+        assert.strictEqual(takeoverState.self.isAdmin, true);
+        assert(takeoverState.roster.some((r) => r.email === privSeat.email), 'Existing Drive roster seats MUST be preserved across pre-bound admin takeover');
+        const postTakeoverMemberSync = await core.syncAll(strangerDir, { action: 'get', scanLocal: false, pollAgyCli: false });
+        assert.strictEqual(postTakeoverMemberSync.syncError, '', 'Existing paired member deviceToken MUST continue working seamlessly after owner pre-bound re-bind');
+      } finally {
+        await new Promise((r) => privSrv.close(r));
+      }
     } finally {
       await new Promise((r) => srv.close(r));
     }
@@ -1479,7 +1847,7 @@ async function runTests() {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 
-  console.log('✅ All 32 repository security, cryptographic, UI & business self-tests passed (v' + core.CLIENT_VERSION + ')!');
+  console.log('✅ All 36 repository security, cryptographic, UI & business self-tests passed (v' + core.CLIENT_VERSION + ')!');
 }
 
 runTests().catch((err) => {

@@ -1,5 +1,5 @@
 /**
- * AGY 家庭用量面板 (agy-family-hub) — Google Drive 云端服务 (v5.23)
+ * AGY 家庭用量面板 (agy-family-hub) — Google Drive 云端服务 (v5.3)
  * Google Drive 高速分片缓存 + 强制预绑定/setupAdmin防抢注 + PropertiesService 分片吊销防回滚 + 成员最小数据脱敏 + 邮件/Telegram 通知中心
  *
  * 【升级部署方法（保持原网址不变！）】：
@@ -65,6 +65,8 @@ function defaultPolicy() {
     baselineResetAtMs: 0,             // 移除错装设备或重置基准后的时间水位线，忽略此前污染快照
     autoCalibrateBaseline: true,
     allowMemberCliQuotaFallback: false, // 默认关闭；开启后当管理员超 15 分钟无 CLI 读数时，允许已核验家庭号成员的 agy CLI 辅助补采官方余量
+    hostedClientMode: 'trust_count',   // 'trust_count' (默认计入 Orca/T3/ACP) | 'verified_only' (仅已核验槽位计入)
+    privacyHashMode: false,            // 零明文隐私模式：不收集成员邮箱与真实电脑主机名
     collectionIntervalMinutes: 5,
     collectionPaused: false,
     // 告警通知配置（默认关闭，管理员按需开启）
@@ -215,6 +217,15 @@ function classifyPoolServer(modelName) {
     return '3p';
   }
   return 'gemini';
+}
+
+function isPrivacySeatServer(em) {
+  return /^seat_[a-f0-9]{8,32}@privacy\.local$/i.test(String(em || '').trim());
+}
+
+function anonymizeHostnameServer(devSlug) {
+  var c = String(devSlug || '').replace(/^dev-/, '').replace(/[^a-zA-Z0-9]/g, '');
+  return 'PC-' + (c.slice(0, 6) || 'anon');
 }
 
 function doGet(e) {
@@ -888,6 +899,42 @@ function handleRequest(req) {
       if (!db.familyKey && incomingKey) db.familyKey = incomingKey;
       persistSecurityPropsMeta(db, true);
       dirty = true;
+    } else if (
+      db.adminKey &&
+      incomingAdminKey &&
+      db.adminKey !== incomingAdminKey &&
+      ((/^[a-f0-9]{64}$/.test(expectedPreboundHash) && incomingAdminHash === expectedPreboundHash) ||
+        (secProps.bootstrapSecretHash &&
+          req.bootstrapSecret &&
+          sha256HexServer(String(req.bootstrapSecret).trim()) === secProps.bootstrapSecretHash))
+    ) {
+      // 管理员重装电脑/重置本地配置后，亲自在 script.google.com 粘贴部署了含本机新 PREBOUND_ADMIN_KEY_HASH 的云端脚本（或运行了 setupAdmin）：
+      // 自动平滑接管 Google Drive 中已有的 family-usage-db.json，完整保留原有花名册、成员设备凭证与历史用量！
+      var depEmRebind = getDeployerGoogleEmailServer() || secProps.boundAdminEmail || String(db.adminEmail || '').toLowerCase();
+      var reqEmRebind = String(req.memberEmail || '').trim().toLowerCase();
+      if (depEmRebind && reqEmRebind && reqEmRebind.indexOf('@') > 0 && reqEmRebind !== depEmRebind) {
+        return jsonOut({
+          ok: false,
+          code: 'DEPLOYER_EMAIL_MISMATCH',
+          error: '管理员邮箱必须与部署该 Google Apps Script 的 Google 账号 (' + depEmRebind + ') 一致'
+        });
+      }
+      db.adminKey = incomingAdminKey;
+      if (depEmRebind) db.adminEmail = depEmRebind;
+      if (incomingKey) db.familyKey = incomingKey;
+      persistSecurityPropsMeta(db, true);
+      db.auditLogs = Array.isArray(db.auditLogs) ? db.auditLogs : [];
+      db.auditLogs.push({
+        id: 'aud_rebind_' + Date.now(),
+        ts: new Date().toISOString(),
+        tsMs: Date.now(),
+        type: 'admin.key_rebound',
+        severity: 'info',
+        memberId: db.adminEmail || 'admin',
+        title: '管理员通过重新部署预绑定云端脚本接管已有云端数据库',
+        detail: '已将云端管理员密钥平滑更新为新部署脚本预绑定的本机密钥，原有成员席位、独立设备凭证与历史账本均完整保留。'
+      });
+      dirty = true;
     }
 
     var isAdmin = Boolean(db.adminKey && incomingAdminKey && db.adminKey === incomingAdminKey);
@@ -928,11 +975,26 @@ function handleRequest(req) {
         invSeat.pendingInviteToken = generateInviteTokenServer();
         invSeat.inviteConsumedAt = new Date().toISOString();
 
+        var incomingEmHash = String(req.memberEmailHash || '').trim().toLowerCase();
+        if (/^[a-f0-9]{64}$/.test(incomingEmHash) && !invSeat.boundEmailHash) {
+          invSeat.boundEmailHash = incomingEmHash;
+        }
+        var isPrivPair = Boolean(
+          invSeat.isPrivacySeat ||
+            isPrivacySeatServer(invSeat.email) ||
+            (db.policy && db.policy.privacyHashMode)
+        );
+        var pairCredHost = isPrivPair
+          ? anonymizeHostnameServer(callerDevSlug)
+          : req.deviceInfo && req.deviceInfo.hostname
+          ? req.deviceInfo.hostname
+          : 'PC';
+
         var issuedObj = issuePerDeviceCredential(
           db,
           invSeat.email,
           callerDevSlug,
-          req.deviceInfo && req.deviceInfo.hostname ? req.deviceInfo.hostname : 'PC',
+          pairCredHost,
           false
         );
         issuedDeviceToken = issuedObj.plainToken;
@@ -940,12 +1002,14 @@ function handleRequest(req) {
 
         req.memberId = invSeat.email;
         req.memberEmail = invSeat.email;
-        req.memberName = invSeat.email;
+        req.memberName = invSeat.isPrivacySeat ? invSeat.displayName || '隐私席位' : invSeat.email;
         req.emailConfirmed = true;
         req.enrollCode = invSeat.enrollCode;
         enrolledMemberInfo = {
           email: invSeat.email,
           displayName: invSeat.displayName || invSeat.email,
+          isPrivacySeat: Boolean(invSeat.isPrivacySeat || isPrivacySeatServer(invSeat.email)),
+          boundEmailHash: invSeat.boundEmailHash || '',
           enrollCode: invSeat.enrollCode,
           assignedDeviceSlug: callerDevSlug
         };
@@ -983,6 +1047,11 @@ function handleRequest(req) {
             error: '该电脑设备已被管理员吊销或设备标识不匹配'
           });
         }
+        var incomingDevEmHash = String(req.memberEmailHash || '').trim().toLowerCase();
+        if (/^[a-f0-9]{64}$/.test(incomingDevEmHash) && !credSeat.boundEmailHash) {
+          credSeat.boundEmailHash = incomingDevEmHash;
+          dirty = true;
+        }
         cred.lastUsedAt = new Date().toISOString();
         heartbeatOnlyDirty = true;
         authenticatedDeviceCred = cred;
@@ -991,9 +1060,16 @@ function handleRequest(req) {
         req.deviceInfo.deviceSlug = cred.deviceSlug;
         req.memberId = cred.email;
         req.memberEmail = cred.email;
-        req.memberName = cred.email;
+        req.memberName = credSeat.isPrivacySeat ? credSeat.displayName || '隐私席位' : cred.email;
         req.emailConfirmed = true;
         if (credSeat.enrollCode) req.enrollCode = credSeat.enrollCode;
+      } else if (incomingAdminKey) {
+        return jsonOut({
+          ok: false,
+          code: 'ADMIN_KEY_MISMATCH',
+          error:
+            '本机管理员密钥与您 Google Drive 中已有家庭组的旧密钥不一致：若需用本机新密钥直接接管原家庭组（保留全部成员与历史数据），请在「⚙️ 部署」点击「📋 复制云端脚本」粘贴覆盖到 script.google.com 并管理部署为新版本后再点同步；若您保存了旧恢复码 (AGYADM2-...)，也可先断开重置后导入恢复码。'
+        });
       } else {
         return jsonOut({
           ok: false,
@@ -1155,7 +1231,11 @@ function handleRequest(req) {
     if (action === 'roster_upsert') {
       if (!isAdmin) return jsonOut({ ok: false, error: '仅管理员可管理花名册' });
       var rEmail = String(req.targetEmail || '').trim().toLowerCase();
-      if (!rEmail || rEmail.indexOf('@') < 1) return jsonOut({ ok: false, error: '请输入有效的 Google 邮箱' });
+      var wantPrivSeat = Boolean(req.createPrivacySeat) || !rEmail;
+      if (wantPrivSeat && !rEmail) {
+        rEmail = 'seat_' + generateRandomHexServer(5) + '@privacy.local';
+      }
+      if (!rEmail || rEmail.indexOf('@') < 1) return jsonOut({ ok: false, error: '请输入有效的 Google 邮箱，或留空创建零明文隐私席位' });
       var existingR = db.roster[rEmail];
       if (!existingR && countActiveRoster(db.roster) >= MAX_ACTIVE_ROSTER) {
         return jsonOut({ ok: false, error: '家庭组活跃成员已达 6 人上限' });
@@ -1165,11 +1245,21 @@ function handleRequest(req) {
       else if (customQ !== undefined && !isNaN(Number(customQ))) customQ = clampNum(customQ, 0, 100, null);
       else customQ = existingR && existingR.customQuotaPct !== undefined ? existingR.customQuotaPct : null;
 
+      var isSeatPriv = Boolean(
+        isPrivacySeatServer(rEmail) ||
+          (existingR && existingR.isPrivacySeat) ||
+          wantPrivSeat
+      );
+      var fallbackSeatNick = isSeatPriv
+        ? '席位 #' + (existingR ? '' : countActiveRoster(db.roster) + 1)
+        : rEmail.split('@')[0];
       var nextActive = req.targetActive !== undefined ? Boolean(req.targetActive) : (existingR ? existingR.active !== false : true);
       db.roster[rEmail] = {
         email: rEmail,
-        displayName: String(req.targetDisplayName || (existingR && existingR.displayName) || rEmail.split('@')[0]).trim(),
+        displayName: String(req.targetDisplayName || (existingR && existingR.displayName) || fallbackSeatNick).trim(),
         role: rEmail === db.adminEmail ? 'admin' : 'member',
+        isPrivacySeat: isSeatPriv,
+        boundEmailHash: req.resetEmailHash ? '' : ((existingR && existingR.boundEmailHash) || ''),
         active: nextActive,
         customQuotaPct: customQ,
         enrollCode: req.regenerateCode || !existingR || !existingR.enrollCode ? generateEnrollCode() : existingR.enrollCode,
@@ -1186,7 +1276,7 @@ function handleRequest(req) {
       if (!db.members[rEmail]) {
         db.members[rEmail] = {
           memberId: rEmail,
-          memberName: rEmail,
+          memberName: isSeatPriv ? db.roster[rEmail].displayName : rEmail,
           memberEmail: rEmail,
           displayName: db.roster[rEmail].displayName,
           emailConfirmed: true,
@@ -1465,7 +1555,15 @@ function handleRequest(req) {
             repVer === String(db.latestOta.version || '') &&
             repCodeHash !== String(db.latestOta.codeHash)
           );
-          var nextHost = String(req.deviceInfo.hostname || prevDev.hostname || 'PC').slice(0, 64);
+          var forceAnonHost = Boolean(
+            !isAdmin &&
+              ((rosterEntry && rosterEntry.isPrivacySeat) ||
+                isPrivacySeatServer(memberId) ||
+                (db.policy && db.policy.privacyHashMode))
+          );
+          var nextHost = forceAnonHost
+            ? anonymizeHostnameServer(callerDevSlug)
+            : String(req.deviceInfo.hostname || prevDev.hostname || 'PC').slice(0, 64);
           var nextPlat = String(req.deviceInfo.platform || prevDev.platform || '').slice(0, 24);
           if (
             !member.devices[callerDevSlug] ||
@@ -1845,7 +1943,7 @@ function aggregatePeerEventsForMemberView(events, cutoffSec) {
 
 function stripEmailDomainForNickname(displayOrEmail, fallbackLabel) {
   var raw = String(displayOrEmail || '').trim();
-  if (!raw) return fallbackLabel;
+  if (!raw || isPrivacySeatServer(raw)) return fallbackLabel;
   var at = raw.indexOf('@');
   if (at > 0) return raw.slice(0, at);
   return raw;
@@ -1880,6 +1978,8 @@ function buildResponseJson(db, req, isAdmin, enrolledMemberInfo, extraMeta) {
           email: item.email,
           displayName: item.displayName,
           role: item.role,
+          isPrivacySeat: Boolean(item.isPrivacySeat || isPrivacySeatServer(item.email)),
+          boundEmailHashPrefix: item.boundEmailHash ? String(item.boundEmailHash).slice(0, 12) : '',
           active: item.active !== false,
           customQuotaPct: item.customQuotaPct !== undefined ? item.customQuotaPct : null,
           enrollCode: item.enrollCode,
@@ -2041,7 +2141,7 @@ function buildResponseJson(db, req, isAdmin, enrolledMemberInfo, extraMeta) {
 
   var out = {
     ok: true,
-    serverVersion: 5.23,
+    serverVersion: 5.3,
     serverTimeMs: Date.now(),
     updatedAt: db.updatedAt,
     hasAdminClaimed: Boolean(db.adminKey),
@@ -2085,6 +2185,7 @@ function mergePolicy(base, patch) {
       'requireEmailBinding',
       'autoCalibrateBaseline',
       'allowMemberCliQuotaFallback',
+      'privacyHashMode',
       'collectionPaused',
       'notifyEmailEnabled',
       'webhookEnabled'
@@ -2092,6 +2193,9 @@ function mergePolicy(base, patch) {
     for (var bi = 0; bi < boolKeys.length; bi++) {
       var bk = boolKeys[bi];
       if (patch[bk] !== undefined) res[bk] = Boolean(patch[bk]);
+    }
+    if (patch.hostedClientMode && ['trust_count', 'verified_only'].indexOf(patch.hostedClientMode) >= 0) {
+      res.hostedClientMode = patch.hostedClientMode;
     }
     if (patch.guardMode && ['notify_only', 'manual_lock', 'auto_lock'].indexOf(patch.guardMode) >= 0) {
       res.guardMode = patch.guardMode;

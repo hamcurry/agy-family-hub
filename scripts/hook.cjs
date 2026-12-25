@@ -164,7 +164,11 @@ async function main() {
   try {
     if (eventName === 'PreToolUse') {
       maybeSpawnDetachedBgSync(dataDir, false);
-      const state = getFastDashboardState(dataDir, { omitAppsScript: true });
+      const state = getFastDashboardState(dataDir, {
+        omitAppsScript: true,
+        transcriptPath: payload.transcriptPath || '',
+        hookPayload: payload
+      });
       const pf = evaluateHeavyTaskPreflight(
         dataDir,
         state,
@@ -276,8 +280,12 @@ async function main() {
         return;
       }
 
-      // 2. 纯本地热缓存毫秒级判定三级配额守卫（含改代码不留残局 Turn 中段收尾保护）
-      const state = getFastDashboardState(dataDir, { omitAppsScript: true });
+      // 2. 纯本地热缓存毫秒级判定三级配额守卫（按当前调用所在表面 Desktop / IDE / CLI / Orca / T3 独立验号，含改代码不留残局收尾保护）
+      const state = getFastDashboardState(dataDir, {
+        omitAppsScript: true,
+        transcriptPath,
+        hookPayload: payload
+      });
       const verdict = evaluateQuotaGuard(state, cleanInput, payload.modelName || '', { invocationNum });
 
       if (verdict.blocked) {

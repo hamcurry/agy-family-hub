@@ -10,7 +10,7 @@ Antigravity 原生插件 · 免服务器 · **只需一行配对码，即可监�
 
 **简体中文** · [English](README.en.md) · [下载](https://github.com/hamcurry/agy-family-hub/releases) · [管理员指南](docs/ADMIN_GUIDE.md) · [功能清单](docs/FEATURES.md) · [更新日志](CHANGELOG.md)
 
-[![Version](https://img.shields.io/badge/version-5.2.3-3B82F6?style=flat-square&labelColor=black)](https://github.com/hamcurry/agy-family-hub/releases)
+[![Version](https://img.shields.io/badge/version-5.3.0-3B82F6?style=flat-square&labelColor=black)](https://github.com/hamcurry/agy-family-hub/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-10B981?style=flat-square&labelColor=black)](#-三步上手)
 [![Plugin](https://img.shields.io/badge/Antigravity-Native%20Plugin-8B5CF6?style=flat-square&labelColor=black)](#-为什么选它)
 [![Backend](https://img.shields.io/badge/backend-Google%20Drive-F59E0B?style=flat-square&labelColor=black)](docs/ADMIN_GUIDE.md)
@@ -26,8 +26,8 @@ Antigravity 原生插件 · 免服务器 · **只需一行配对码，即可监�
 <tr>
 <td width="50%" valign="top">
 
-**🧩 原生插件，不用另开网页**<br/>
-面板直接嵌在 Antigravity 左侧 `Plugins` 里，和写代码在同一个窗口。纯命令行输入 `/family` 即可。
+**🧩 原生插件，点开即查**<br/>
+面板直接嵌在 Antigravity 左侧 `Plugins` 里，点一下就能看全组双池余量与排行，无需另外搭建监控网站。
 
 </td>
 <td width="50%" valign="top">
@@ -46,8 +46,8 @@ Antigravity 原生插件 · 免服务器 · **只需一行配对码，即可监�
 </td>
 <td width="50%" valign="top">
 
-**🔒 数据在自己手里**<br/>
-只统计 Token 数量，不上传聊天内容。数据存在管理员自己的 Google Drive，更新必须带官方签名。
+**🔒 数据在自己手里（支持零明文隐私模式）**<br/>
+只统计 Token 数量，不上传聊天内容；可选零明文哈希席位（云端不存邮箱与电脑名），更新强制校验官方签名。
 
 </td>
 </tr>
@@ -119,11 +119,12 @@ Antigravity 原生插件 · 免服务器 · **只需一行配对码，即可监�
 
 | | 功能 | 说明 |
 | :---: | :--- | :--- |
-| 📈 | 实时额度 | Gemini 池与 Claude / 第三方池的 5 小时、7 天余量，每人用量一目了然 |
+| 📈 | 全端实时额度 | 覆盖官方 Desktop / IDE / CLI、`cc-switch` 及 **Orca / T3 Code / 独立 ACP**（JSONL + SQLite 双轨去重），多端切号互不串号 |
 | 🔥 | 趋势预测 | 近 7 天趋势、24 小时分布，按当前速度预测能否撑到重置 |
-| 🛡️ | 提醒限额 | 每人单独设上限，可选仅提醒、手动锁定或超额自动暂停 |
-| ✈️ | Telegram | 额度重置或定时把简报推送到家庭群 |
-| 🔄 | 自动更新 | 管理员确认一次，全家自动更新到官方签名版本 |
+| 🛡️ | 提醒限额 | 每人单独设上限，可选仅提醒、手动锁定或按池超额自动暂停（带改代码收尾保护） |
+| ✈️ | Telegram 推送 | 手动、额度重置后自动、或定时将手机自适应简报推送到家庭群 |
+| 🔒 | 零明文隐私席位 | 添加成员时邮箱可留空，云端仅保存不可逆 `SHA-256` 哈希与匿名设备号，适配非熟人共享组 |
+| 🔄 | 自动更新 | 管理员确认一次，全组自动更新到项目官方签名版本 |
 
 完整清单见 [功能清单](docs/FEATURES.md)。
 
@@ -179,14 +180,14 @@ flowchart LR
 管理员顶栏出现「`vX.Y.Z 待更新`」时点确认，成员会自动跟进；也可以下载新安装包再选一次 **[1] 安装**。
 
 > [!IMPORTANT]
-> 从 `v5.2.2` 或更早版本升级时，管理员建议重新部署一次云端脚本（网址不变，成员无需重新配对），见 [管理员指南](docs/ADMIN_GUIDE.md#四日常维护)。
+> 从 `v5.2.3` 或更早版本升级时，管理员建议重新部署一次云端脚本（`v5.3`，启用零明文隐私席位与预绑定平滑接管；网址不变，成员无需重新配对），见 [管理员指南](docs/ADMIN_GUIDE.md#四日常维护)。
 
 ## ❓ 常见问题
 
 <details>
-<summary><b>管理员能看到我的聊天内容吗？</b></summary>
+<summary><b>管理员能看到我的聊天内容吗？非熟人组能隐藏我的邮箱和电脑名吗？</b></summary>
 <br/>
-看不到。聊天内容、代码和文件路径从不上传，仅上报 Token 数量、时间、模型名，以及用于识别席位的绑定邮箱和基础设备信息（详见 <a href="SECURITY.md">SECURITY.md</a>）。
+聊天内容、代码和文件路径从不上传。若管理员在「👥 成员」将邮箱留空创建<b>零明文隐私席位</b>（或在「⚙️ 部署」开启零明文隐私模式，成员也可单独点「🕵️ 隐藏本机电脑名」），本机仅上传不可逆 <code>SHA-256</code> 哈希与匿名设备号 <code>PC-xxxx</code>，管理员的 Google Drive 中也不会存有你的真实邮箱或电脑名（详见 <a href="SECURITY.md">SECURITY.md</a>）。
 </details>
 
 <details>

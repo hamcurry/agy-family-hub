@@ -2,6 +2,29 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [5.3.0] - 2026-12-25
+
+> **升级提示**：本版本同步升级了 `cloud/google-apps-script.gs`（`v5.3`，新增零明文隐私哈希席位支持与同账号预绑定脚本重部署平滑接管能力）。建议管理员升级插件后，在「⚙️ 部署 → 📋 复制云端脚本」覆盖部署一次云端脚本（「管理部署 → 编辑 → 新版本」，网址不变，成员无需重新配对）。
+
+### 第三方客户端（Orca / T3 Code / ACP）双轨全扫与多端独立验号
+
+- **JSONL + SQLite (`.db` / `.db-wal`) 双轨采集与跨会话步指纹去重**：
+  - 主动扫描范围从官方三端（Desktop / IDE / CLI）与 `cc-switch` 扩展至 **Orca**（`agy-sessions/<32位槽位>`、Windows 跨盘 `~/.gemini/sessions/<32位槽位>` 及旧版 `antigravity-chat` ACP 目录）、**T3 Code**（`~/.t3/{userdata,dev}/providers/antigravity/<64位槽位>/antigravity-acp`）与 **独立 ACP**（`~/.gemini/antigravity-acp`）；
+  - 新增基于内置 `node:sqlite` 的 `conversations/*.db`（自动合并 `.db-wal` 实时未落盘帧）纯数值 `steps.metadata` 解析（覆盖主回复步 `15`、上下文自动压缩步 `23` 及压缩归档步 `status=5`，绝不读取 `step_payload` 对话正文），解决 T3 Code 与 ACP 模式不生成 `transcript_full.jsonl` 导致 0 捕获的问题；
+  - 新增同会话 `convKey:idx` 合并与跨会话克隆/Fork/导入步指纹（`stepFingerprints`）双重去重，原生端优先归属，不漏算也不双倍计费；新增管理员托管客户端策略开关（默认计入未显式异号槽位防换壳漏算，可选仅已核验同号槽位计入）。
+- **多端 / 托管槽位独立验号（根治全机单轴 `mtime` 跨端串号）**：
+  - 将账号状态核验由「全机取最新状态文件 `mtime` 一刀切」重构为按会话路径所属表面（`desktop` / `ide` / `cli` / `orca` / `t3code` / `acp`）独立验号，并补齐 Antigravity 2.x IDE `state.vscdb` 的 `google.google-antigravity` 状态键及槽位本地只读令牌元数据识别（零系统钥匙串调用）；
+  - 桌面端切换非家庭备用号时，仅豁免桌面端自身新对话，绝不再误将同时运行的终端 `agy` CLI 或 Orca 家庭组主号判为免计，也不会跨端绕过 `auto_lock` 配额拦截。
+
+### 零明文隐私哈希席位与云端重绑平滑接管
+
+- **零明文隐私哈希席位（适配非熟人共享组）**：
+  - 「👥 成员」添加席位时支持将 Google 邮箱留空，直接创建 `seat_*@privacy.local` 零明文隐私席位（同时在「⚙️ 部署」提供全局「🔒 零明文隐私模式」开关，并在花名册提供单机「🕵️ 隐藏本机电脑名」一键切换）；
+  - 隐私席位成员入组及日常同步时，本机家庭号邮箱仅在本地计算不可逆 `SHA-256` 摘要（用于锁定席位防串号与本地切号免计比对），设备主机名自动匿名化为 `PC-xxxx`，云端 Google Drive 数据库中不落盘任何成员邮箱明文与真实电脑名。
+- **管理员重装/重置后的预绑定平滑接管与多账号网址规范化**：
+  - 管理员重装电脑或重置本地配置后，在 `script.google.com` 覆盖部署含本机新 `PREBOUND_ADMIN_KEY_HASH` 的云端脚本时，自动平滑接管 Google Drive 已有数据库并完整保留原花名册、成员设备凭证与历史账本；
+  - 自动剥离从多 Google 账号浏览器复制出的 `/macros/u/<序号>/s/` 会话前缀，统一规范化为标准 `/macros/s/<ID>/exec` 地址。
+
 ## [5.2.3] - 2026-12-14
 
 > **升级提示**：本版本同步更新了 `cloud/google-apps-script.gs`（`v5.23`，支持向管理员配对副机下发 `isQuotaAuthority` 权限标记，并支持可选的已核验成员 `agy` CLI 辅助补采策略）。建议管理员升级插件后，在「⚙️ 部署 → 📋 复制云端脚本」覆盖更新一次云端脚本（「管理部署 → 编辑 → 新版本」，网址不变）。

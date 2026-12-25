@@ -1000,6 +1000,7 @@ function renderRosterDrawer() {
             const customCapVal =
               r.customQuotaPct !== null && r.customQuotaPct !== undefined ? String(r.customQuotaPct) : '';
 
+            const isPrivRow = Boolean(r.isPrivacySeat || /^seat_[a-f0-9]{8,32}@privacy\.local$/i.test(String(r.email || '')));
             return `
               <div class="sub-card" style="${!r.active ? 'opacity:0.6;' : ''}">
                 <div class="roster-head">
@@ -1009,6 +1010,10 @@ function renderRosterDrawer() {
                     ${
                       isAnonPeer
                         ? '<span class="muted" style="font-size:11.5px;">(邮箱已脱敏保护)</span>'
+                        : isPrivRow
+                        ? `<span class="mini-tag tag-blue" title="零明文隐私哈希席位：云端仅存不可逆 SHA-256 哈希，不保存成员真实邮箱与电脑主机名">🔒隐私席位${
+                            r.boundEmailHashPrefix ? ' · ' + escapeHtml(r.boundEmailHashPrefix.slice(0, 8)) : ' · 待首绑'
+                          }</span>`
                         : `<code class="muted">${escapeHtml(r.email)}</code>`
                     }
                     ${r.role === 'admin' ? '<span class="admin-tag">管理员</span>' : ''}
@@ -1044,6 +1049,13 @@ function renderRosterDrawer() {
                             r.email
                           )}" title="重置未使用的配对码（旧配对码立即作废；如需撤销已绑定设备请点下方设备吊销或移除成员）">🔄</button>
                           ${
+                            isPrivRow && r.boundEmailHashPrefix
+                              ? `<button class="btn btn-xs btn-ghost" data-action="reset-seat-hash" data-email="${escapeHtml(
+                                  r.email
+                                )}" title="清除该席位已锁定的账号 SHA-256 指纹（用于将该席位重新分配给另一位新成员）">解绑指纹</button>`
+                              : ''
+                          }
+                          ${
                             r.role !== 'admin'
                               ? `<button class="btn btn-xs btn-ghost txt-danger" data-action="remove-roster" data-email="${escapeHtml(
                                   r.email
@@ -1064,7 +1076,14 @@ function renderRosterDrawer() {
     <section class="drawer">
       <div class="drawer-header">
         <b>👥 家庭组 6 人花名册与设备管理（活跃 ${activeCount}/6 席）</b>
-        <div style="display:flex;gap:8px;align-items:center;">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          ${
+            state.sync && state.sync.configured
+              ? `<button class="btn btn-xs ${state.self && state.self.hideHostname ? 'btn-accent' : ''}" data-action="toggle-hide-hostname" title="开启后本机不再向云端上报真实电脑名，仅显示匿名设备号 PC-xxxx" ${
+                  uiState.busy ? 'disabled' : ''
+                }>🕵️ ${state.self && state.self.hideHostname ? '匿名主机名已开' : '隐藏本机电脑名'}</button>`
+              : ''
+          }
           ${
             !isAdmin && state.sync && state.sync.configured
               ? `<button class="btn btn-xs btn-warn-outline" data-action="leave-family-group" ${
@@ -1078,8 +1097,8 @@ function renderRosterDrawer() {
       ${
         isAdmin
           ? `<div class="add-member-bar">
-              <input type="text" id="r-name" class="inp" placeholder="昵称 (如 二弟)" style="width:120px;" />
-              <input type="email" id="r-email" class="inp" placeholder="Google 邮箱 (xxx@gmail.com)" style="width:215px;" />
+              <input type="text" id="r-name" class="inp" placeholder="昵称 (如 2号席位)" style="width:128px;" />
+              <input type="email" id="r-email" class="inp" placeholder="Google 邮箱 (留空=创建🔒零明文隐私席位)" style="width:255px;" />
               <input type="number" id="r-cap" min="0" max="100" class="inp inp-num" placeholder="专属%" style="width:68px;" />
               <button class="btn btn-sm btn-primary" data-action="add-roster" ${
                 uiState.busy ? 'disabled' : ''
@@ -1369,6 +1388,14 @@ function renderDeployDrawer() {
           ? `<label class="switch-row" style="margin-top:8px;">
               <input type="checkbox" id="inp-allow-member-cli" ${p.allowMemberCliQuotaFallback ? 'checked' : ''} />
               <span><b>允许已核验家庭号成员的 <code>agy</code> CLI 辅助补采官方余量</b> <span class="muted">（仅当管理员电脑超 15 分钟无 CLI 读数时生效）</span></span>
+            </label>
+            <label class="switch-row" style="margin-top:6px;">
+              <input type="checkbox" id="inp-privacy-hash-mode" ${p.privacyHashMode ? 'checked' : ''} />
+              <span><b>🔒 零明文隐私模式（适配陌生人共享组）</b> <span class="muted">（成员不向云端上传真实邮箱与电脑名，花名册邮箱留空即可创建哈希席位）</span></span>
+            </label>
+            <label class="switch-row" style="margin-top:6px;">
+              <input type="checkbox" id="inp-hosted-verified-only" ${p.hostedClientMode === 'verified_only' ? 'checked' : ''} />
+              <span><b>第三方套壳（Orca / T3 Code / ACP）仅计入已核验同号槽位</b> <span class="muted">（默认不勾 = 全部计入防换壳漏算）</span></span>
             </label>`
           : ''
       }
@@ -1386,18 +1413,18 @@ function renderDeployDrawer() {
           !sync.configured ? '💾 保存并创建家庭组' : '💾 保存配置'
         }</button>
         <button class="btn btn-xs ${
-          sync.configured && Number(sync.serverVersion || 0) > 0 && Number(sync.serverVersion || 0) < 5.23
+          sync.configured && Number(sync.serverVersion || 0) > 0 && Number(sync.serverVersion || 0) < 5.3
             ? 'btn-warn-outline'
             : ''
-        }" data-action="copy-gas">📋 复制云端脚本 (v5.23 预绑定加固版)</button>
+        }" data-action="copy-gas">📋 复制云端脚本 (v5.3 隐私席位加固版)</button>
         <button class="btn btn-xs btn-link" data-action="open-gas-site">script.google.com ↗</button>
         ${
-          sync.configured && Number(sync.serverVersion || 0) > 0 && Number(sync.serverVersion || 0) < 5.23
+          sync.configured && Number(sync.serverVersion || 0) > 0 && Number(sync.serverVersion || 0) < 5.3
             ? `<span class="mini-tag tag-warn">云端当前 v${escapeHtml(
                 sync.serverVersion
-              )} · 建议粘贴更新至 v5.23 启用管理员副机与辅助 CLI 余量同步</span>`
-            : sync.configured && Number(sync.serverVersion || 0) >= 5.23
-            ? '<span class="mini-tag tag-ok">✓ 云端 v5.23 已生效</span>'
+              )} · 建议粘贴更新至 v5.3 启用零明文隐私席位与预绑定平滑接管</span>`
+            : sync.configured && Number(sync.serverVersion || 0) >= 5.3
+            ? '<span class="mini-tag tag-ok">✓ 云端 v5.3 已生效</span>'
             : ''
         }
         ${
@@ -1599,27 +1626,42 @@ function renderConfirmModal() {
 function renderBindModal() {
   if (!uiState.showBindModal || !state) return '';
   const isOwner = Boolean(state.self && state.self.isAdmin);
+  const isPrivMember = Boolean(!isOwner && state.self && state.self.isPrivacySeat);
   const prefill = isOwner
     ? state.self.memberEmail || state.self.emailCandidate || ''
+    : isPrivMember
+    ? ''
     : state.self.enrollCode || state.self.memberEmail || state.self.emailCandidate || '';
   return `
     <div class="modal-backdrop">
       <div class="modal-card">
-        <div class="modal-title">${isOwner ? '🔑 绑定家庭组管理员 Google 邮箱' : '🔑 加入家庭组 / 绑定成员身份'}</div>
+        <div class="modal-title">${
+          isOwner
+            ? '🔑 绑定家庭组管理员 Google 邮箱'
+            : isPrivMember
+            ? '🔒 本机核验家庭号（零明文哈希 · 不上传邮箱）'
+            : '🔑 加入家庭组 / 绑定成员身份'
+        }</div>
         <div class="modal-hint">${
           isOwner
             ? '请输入您本人作为本家庭组管理员的 Google 邮箱（将设为花名册 #1 管理员席位）：'
-            : '请粘贴管理员发给您的一次性配对码（<code>AGYCAR-...</code>）、席位码（<code>AGY-XXXX-XXXX</code>）或 Google 登录邮箱：'
+            : isPrivMember
+            ? `当前为<b>零明文隐私席位</b>${
+                state.self.hasLocalEmailHash
+                  ? `（本机已锁定指纹 <code>${escapeHtml(state.self.localEmailHashPrefix)}...</code>）`
+                  : ''
+              }。输入您的共享组 Google 邮箱仅在本机计算 <code>SHA-256</code> 用于切个人号自动免计，<b>邮箱明文绝不落盘到云端</b>（如需切换其他席位也可直接粘贴新的 <code>AGYCAR-...</code> 配对码）：`
+            : '请粘贴管理员发给您的一次性配对码（<code>AGYCAR-...</code>）以加入家庭组：'
         }</div>
         <input type="text" id="inp-modal-bind" class="inp modal-inp" placeholder="${
-          isOwner ? 'yourname@gmail.com' : 'AGYCAR-... 或 AGY-XXXX-XXXX'
+          isOwner ? 'yourname@gmail.com' : isPrivMember ? '输入家庭号邮箱本地算哈希，或粘贴新 AGYCAR-...' : 'AGYCAR-...'
         }" value="${escapeHtml(prefill)}" />
         <div class="modal-actions">
           <button class="btn btn-sm btn-ghost" data-action="close-bind-modal">${
             state.self.emailConfirmed ? '取消' : '稍后'
           }</button>
           <button class="btn btn-sm btn-primary" data-action="confirm-bind" ${uiState.busy ? 'disabled' : ''}>${
-            isOwner ? '确认绑定邮箱' : '确认绑定'
+            isOwner ? '确认绑定邮箱' : isPrivMember ? '本地计算哈希并锁定' : '确认绑定'
           }</button>
         </div>
       </div>
@@ -1728,7 +1770,7 @@ function render() {
     ${renderAdminLeaveModal()}
     <header class="topbar">
       <div class="topbar-left">
-        <div class="brand">AGY 家庭用量面板 <span class="ver">v${escapeHtml(state.clientVersion || '5.2.3')}</span></div>
+        <div class="brand">AGY 家庭用量面板 <span class="ver">v${escapeHtml(state.clientVersion || '5.3.0')}</span></div>
         ${saasUpdateBtnHtml}
         ${identBtnHtml}
         ${syncDotHtml}
@@ -1868,7 +1910,7 @@ document.addEventListener('click', async (ev) => {
     if (state?.self?.adminKeyPreview) copyTextSafe(state.self.adminKeyPreview);
   } else if (action === 'fill-cur-ver') {
     const inp = document.getElementById('g-min-ver');
-    if (inp) inp.value = btn.getAttribute('data-ver') || '5.2.3';
+    if (inp) inp.value = btn.getAttribute('data-ver') || '5.3.0';
   } else if (action === 'calib-pool-baseline') {
     const bucketId = btn.getAttribute('data-bucket') || 'all';
     await callTool('app_calibrate_pool_baselines', { bucketId });
@@ -1881,13 +1923,28 @@ document.addEventListener('click', async (ev) => {
     const targetEmail = (document.getElementById('r-email')?.value || '').trim().toLowerCase();
     const targetDisplayName = (document.getElementById('r-name')?.value || '').trim();
     const capRaw = (document.getElementById('r-cap')?.value || '').trim();
-    if (!targetEmail) return showToast('请输入成员邮箱', 'error');
+    if (!targetEmail && !targetDisplayName) {
+      document.getElementById('r-name')?.focus();
+      return showToast('创建零明文隐私席位时请先填写席位昵称（如 2号席位）', 'error');
+    }
     const customQuotaPct = capRaw === '' ? null : Math.min(100, Math.max(0, Number(capRaw)));
     await callTool('app_roster_upsert', {
       targetEmail,
       targetDisplayName,
+      createPrivacySeat: !targetEmail,
       targetActive: true,
       customQuotaPct
+    });
+  } else if (action === 'reset-seat-hash') {
+    await callTool('app_roster_upsert', {
+      targetEmail: btn.getAttribute('data-email'),
+      resetEmailHash: true,
+      regenerateCode: true
+    });
+  } else if (action === 'toggle-hide-hostname') {
+    await callTool('app_dispatch_action', {
+      actionName: 'toggle_hide_hostname',
+      payload: {}
     });
   } else if (action === 'save-member-cap') {
     const targetEmail = btn.getAttribute('data-email');
@@ -2191,9 +2248,23 @@ document.addEventListener('click', async (ev) => {
     render();
   } else if (action === 'confirm-bind') {
     const val = (document.getElementById('inp-modal-bind')?.value || '').trim();
-    if (!val) return showToast('请输入绑定码或邮箱', 'error');
+    if (!val) return showToast('请输入配对码或邮箱', 'error');
     uiState.showBindModal = false;
-    await callTool('app_bind_identity', { codeOrEmail: val });
+    if (
+      state &&
+      state.self &&
+      !state.self.isAdmin &&
+      state.self.isPrivacySeat &&
+      !/^AGYCAR-/i.test(val) &&
+      val.includes('@')
+    ) {
+      await callTool('app_dispatch_action', {
+        actionName: 'bind_local_privacy_email',
+        payload: { email: val }
+      });
+    } else {
+      await callTool('app_bind_identity', { codeOrEmail: val });
+    }
   } else if (action === 'save-sync') {
     const endpointUrl = (document.getElementById('inp-endpoint')?.value || '').trim();
     const familyKey = (document.getElementById('inp-key')?.value || '').trim();
@@ -2202,6 +2273,8 @@ document.addEventListener('click', async (ev) => {
     const upstreamEl = document.getElementById('inp-upstream-repo');
     const bootSecretEl = document.getElementById('inp-bootstrap-secret');
     const allowMemberCliEl = document.getElementById('inp-allow-member-cli');
+    const privHashModeEl = document.getElementById('inp-privacy-hash-mode');
+    const hostedVerOnlyEl = document.getElementById('inp-hosted-verified-only');
     if (state?.self?.isAdmin && !state?.sync?.configured && !endpointUrl) {
       document.getElementById('inp-endpoint')?.focus();
       return showToast('请先粘贴部署好的 Google Apps Script Web 应用网址', 'error');
@@ -2226,6 +2299,12 @@ document.addEventListener('click', async (ev) => {
     }
     if (allowMemberCliEl) {
       payload.allowMemberCliQuotaFallback = Boolean(allowMemberCliEl.checked);
+    }
+    if (privHashModeEl) {
+      payload.privacyHashMode = Boolean(privHashModeEl.checked);
+    }
+    if (hostedVerOnlyEl) {
+      payload.hostedClientMode = hostedVerOnlyEl.checked ? 'verified_only' : 'trust_count';
     }
     await callTool('app_dispatch_action', {
       actionName: 'save_deploy_settings',

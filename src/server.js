@@ -391,10 +391,12 @@ registerAppTool(
   {
     title: '新增或更新花名册成员、个人专属限额及绑定码',
     inputSchema: {
-      targetEmail: z.string(),
+      targetEmail: z.string().optional(),
       targetDisplayName: z.string().optional(),
       targetActive: z.boolean().optional(),
       customQuotaPct: z.number().min(0).max(100).nullable().optional(),
+      createPrivacySeat: z.boolean().optional(),
+      resetEmailHash: z.boolean().optional(),
       regenerateCode: z.boolean().optional()
     },
     _meta: { ui: { visibility: ['app'] } }
@@ -404,10 +406,12 @@ registerAppTool(
       action: 'roster_upsert',
       scanLocal: false,
       pollAgyCli: false,
-      targetEmail: args.targetEmail,
+      targetEmail: args.targetEmail || '',
       targetDisplayName: args.targetDisplayName,
       targetActive: args.targetActive,
       customQuotaPct: args.customQuotaPct,
+      createPrivacySeat: Boolean(args.createPrivacySeat),
+      resetEmailHash: Boolean(args.resetEmailHash),
       regenerateCode: Boolean(args.regenerateCode)
     });
     const state = core.buildFullDashboardState(cfg, store, {});
@@ -418,10 +422,14 @@ registerAppTool(
         isError: Boolean(syncError),
         message: syncError
           ? `花名册操作失败: ${syncError}`
+          : args.resetEmailHash
+          ? '🔄 已清除该隐私席位锁定的账号哈希指纹，可重新分配给新成员'
           : args.regenerateCode
           ? '🔄 已重置该成员的专属绑定码'
-          : args.customQuotaPct !== undefined
-          ? `✅ 已更新 ${args.targetEmail} 专属限额为 ${args.customQuotaPct === null ? '全局默认' : args.customQuotaPct + '%'}`
+          : args.customQuotaPct !== undefined && args.targetEmail
+          ? `✅ 已更新专属限额为 ${args.customQuotaPct === null ? '全局默认' : args.customQuotaPct + '%'}`
+          : args.createPrivacySeat || !args.targetEmail
+          ? '🔒 已创建零明文隐私哈希席位！复制配对码发给对方即可，云端不保存其邮箱与电脑名。'
           : '✅ 花名册成员已更新！'
       }
     };

@@ -1,18 +1,18 @@
 {
   "format": "agy-official-release-v5.1",
-  "version": "5.2.3",
-  "signedAt": "2026-12-15T00:52:55.235Z",
+  "version": "5.3.0",
+  "signedAt": "2026-12-25T15:32:49.755Z",
   "filesSha256": {
-    "plugin.json": "d3484041b5d53c11f0dc9b88e2c9c2b386c634087b485a96e6d7bb30571207f0",
-    "README.md": "1e422d14138b79c02ae431dfa95631a2136af2e32a3e6f6fbf243abf8e7d52a0",
+    "plugin.json": "fc952ef14912995dc6f83c95780c2498095ead772bbf023a0312b6a98bf86fba",
+    "README.md": "7f66987e22541e97fbb5f72f04b536f0891b9ac1ee123dc7b5bcaf85c10ce6d9",
     "assets/logo.svg": "0bacb8ac4e832000606b57a21cae2bc742ed7e63d8dae9e65a6580af38e688f7",
-    "lib/core.cjs": "1e1e885dfce0d565f629d32996d70d59e77ce21f99c7637b51765f7a6e828c9a",
-    "scripts/hook.cjs": "6f59d85993598c11c87da9046803e35b6edd35e9f2ee0730cb2a880f129ea97c",
-    "scripts/server.cjs": "f181059771d26b715abacae950942aeeeb8731968ae248555e77873b3df3c0b5",
-    "ui/app.html": "590fd8cf46542d3aaf810272f0fc0d0bfa1d3f6fd996a0b241c6abbc50e1afbd",
-    "skills/family/SKILL.md": "4e9fa1bbbee3098bc740ecb1bbcae78d4cdb9390136a74c46479ae1978de6b52",
-    "skills/family-usage/SKILL.md": "6f81abd01d138e05082a7c8b1594fed79b9568e0b6111554dc556337a720ed1c",
-    "cloud/google-apps-script.gs": "e41f2a31b439a490fcd0b334b70d0d11801fe7cf48b8e9593fdbff4455144027"
+    "lib/core.cjs": "cc59f5e5166a47adc0cd51e5f2e53bbf6f3f1f378e2ccdfba90bc7a89da0c121",
+    "scripts/hook.cjs": "d9beae39a41a1f298a40c13af501388d40387a27817a98810be4184742aae6cc",
+    "scripts/server.cjs": "460c88358b53313e06af501ee4c64b2c80cd19703f413bfb56d040b712f6013e",
+    "ui/app.html": "a01249b8bb73c4b308e64f91c04acef851acfaa432f8e6e26c2690dfcee71824",
+    "skills/family/SKILL.md": "3e4e98f8b77c0e5c8afd503105e4c20325ad4d5d0f11b8c4b681cefff5228b2f",
+    "skills/family-usage/SKILL.md": "d4f64eee1ea738547ad56bb34d889344c1137632cb024cadcd120e0d1df24cd7",
+    "cloud/google-apps-script.gs": "96edd1890ce2feffad854382a469dfaa348b7376e224181bbc9307d9fe1017cc"
   },
-  "signatureBase64": "6W4/mlQCtCC/6lew1vyB3AocLeKVZ7LLNJmdx88ezocY38sLt0DF5pQQgHOsZI9P6e3pnTK03DmCq5F+oT8rBA=="
+  "signatureBase64": "MU6xGGPASXXMqf7Mz2NN0gW7roPfcPW1QxOL2DV08tqu3f6xWh8Im0ACw2277vcAhUQLrm+mpzKEWAjZyAYpBw=="
 }

@@ -10,7 +10,7 @@ Native Antigravity plugin · No server · **Track a member's usage with just one
 
 [简体中文](README.md) · **English** · [Download](https://github.com/hamcurry/agy-family-hub/releases) · [Admin guide](docs/ADMIN_GUIDE.md) · [Features](docs/FEATURES.md) · [Changelog](CHANGELOG.md)
 
-[![Version](https://img.shields.io/badge/version-5.2.3-3B82F6?style=flat-square&labelColor=black)](https://github.com/hamcurry/agy-family-hub/releases)
+[![Version](https://img.shields.io/badge/version-5.3.0-3B82F6?style=flat-square&labelColor=black)](https://github.com/hamcurry/agy-family-hub/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-10B981?style=flat-square&labelColor=black)](#-get-started-in-3-steps)
 [![Plugin](https://img.shields.io/badge/Antigravity-Native%20Plugin-8B5CF6?style=flat-square&labelColor=black)](#-why-agy-family-hub)
 [![Backend](https://img.shields.io/badge/backend-Google%20Drive-F59E0B?style=flat-square&labelColor=black)](docs/ADMIN_GUIDE.md)
@@ -29,8 +29,8 @@ Native Antigravity plugin · No server · **Track a member's usage with just one
 <tr>
 <td width="50%" valign="top">
 
-**🧩 A native plugin, not another website**<br/>
-The panel lives in Antigravity's `Plugins` sidebar, in the same window you code in. CLI users just type `/family`.
+**🧩 Native sidebar plugin, one click away**<br/>
+The panel lives right inside Antigravity's `Plugins` sidebar — check live shared pool quotas and rankings without running a separate monitoring website.
 
 </td>
 <td width="50%" valign="top">
@@ -49,8 +49,8 @@ Members install the plugin and paste one pairing code. Their usage then shows up
 </td>
 <td width="50%" valign="top">
 
-**🔒 Your data stays yours**<br/>
-Only token counts are tracked, never chat content. Data lives in the admin's own Google Drive, and every update must be officially signed.
+**🔒 Your data stays yours (with zero-plaintext hash mode)**<br/>
+Only token counts are tracked, never chat content. Optional zero-plaintext privacy seats keep member emails and hostnames off Google Drive; every update must be officially signed.
 
 </td>
 </tr>
@@ -122,11 +122,12 @@ From then on, the member's usage syncs to the family dashboard automatically. No
 
 | | Feature | Description |
 | :---: | :--- | :--- |
-| 📈 | Live quota | 5-hour and 7-day remaining quota for the Gemini pool and the Claude / third-party pool, with per-person usage |
+| 📈 | Full-client quota | Tracks official Desktop / IDE / CLI, `cc-switch`, and **Orca / T3 Code / standalone ACP** (dual-track JSONL + SQLite with dedup & per-surface account isolation) |
 | 🔥 | Trends & forecast | 7-day trends, 24-hour activity, and whether the current pace will last until reset |
-| 🛡️ | Alerts & limits | Per-person caps, with remind-only, manual lock or auto-pause modes |
-| ✈️ | Telegram | Send summaries to the family group on reset or on a schedule |
-| 🔄 | Auto-update | The admin confirms once and the whole family updates to the officially signed release |
+| 🛡️ | Alerts & limits | Per-person caps, with remind-only, manual lock or per-pool auto-pause (with mid-turn finish grace) |
+| ✈️ | Telegram briefings | Push mobile-friendly quota briefings to your group manually, on pool reset, or on a schedule |
+| 🔒 | Zero-plaintext seats | Leave email blank when adding a seat so only irreversible `SHA-256` hashes and anonymous device IDs are stored |
+| 🔄 | Auto-update | The admin confirms once and the whole group updates to the officially signed release |
 
 Full list (Chinese): [docs/FEATURES.md](docs/FEATURES.md).
 
@@ -182,7 +183,7 @@ Technical details: [SECURITY.md](SECURITY.md).
 When the admin's top bar shows "`vX.Y.Z 待更新`" (update available), click to confirm and members follow automatically. Or download a newer package and run **[1] Install** again.
 
 > [!IMPORTANT]
-> When upgrading from `v5.2.2` or earlier, the admin should redeploy the cloud script once (the URL stays the same and members don't need to pair again). See the [admin guide](docs/ADMIN_GUIDE.md#四日常维护) (Chinese).
+> When upgrading from `v5.2.3` or earlier, the admin should redeploy the cloud script once (`v5.3`, unlocking zero-plaintext privacy seats and seamless pre-bound admin takeover; the URL stays the same and members don't need to pair again). See the [admin guide](docs/ADMIN_GUIDE.md#四日常维护) (Chinese).
 
 ## ❓ FAQ
 
